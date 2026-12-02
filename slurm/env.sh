@@ -11,6 +11,7 @@ export RESULTS="${RESULTS:-$REPO/results}"                       # small result 
 export PATH="$HOME/.local/bin:$PATH"   # uv
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$LUSTRE/.uv-cache}"
 export PYTHONUNBUFFERED=1
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True   # less fragmentation in 3D
 cd "$REPO" || exit 1
 mkdir -p "$RUNS" "$SIM" "$RESULTS" logs
 

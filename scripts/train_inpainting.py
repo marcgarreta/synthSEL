@@ -118,24 +118,33 @@ def main() -> None:
     if new_log:
         log.writerow(["step", "loss", "val_loss", "lr", "sec_per_step"])
 
-    train = loader(cfg, splits["train"], (t["steps"] - step) * t["batch"], seed=t["seed"] + step)
+    accum = int(t.get("accum", 1))  # gradient accumulation: effective batch = batch * accum
+    train = loader(cfg, splits["train"], (t["steps"] - step) * t["batch"] * accum,
+                   seed=t["seed"] + step)
+    it = iter(train)
     model.train()
     running, tick = [], time.time()
-    for batch in train:
-        if step >= t["steps"]:
-            break
-        b = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
+    while step < t["steps"]:
         for gparam in opt.param_groups:
             gparam["lr"] = lr_at(step)
-        with torch.autocast(device, torch.bfloat16, enabled=t["bf16"] and device == "cuda"):
-            loss = model.loss(b["image"], b["region"], b["lesion"], b["brain"])
         opt.zero_grad(set_to_none=True)
-        loss.backward()
+        total = 0.0
+        for _ in range(accum):
+            try:
+                batch = next(it)
+            except StopIteration:
+                break
+            b = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
+            with torch.autocast(device, torch.bfloat16,
+                                enabled=t["bf16"] and device == "cuda"):
+                loss = model.loss(b["image"], b["region"], b["lesion"], b["brain"]) / accum
+            loss.backward()
+            total += loss.item()
         torch.nn.utils.clip_grad_norm_(model.parameters(), t["grad_clip"])
         opt.step()
         ema_update(ema, model, t["ema"] if step > t["warmup"] else 0.0)
         step += 1
-        running.append(loss.item())
+        running.append(total)
         if step % t["log_every"] == 0:
             sps = (time.time() - tick) / t["log_every"]
             val = validate() if step % t["val_every"] == 0 else ""

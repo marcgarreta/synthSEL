@@ -6,8 +6,8 @@
 #SBATCH --mem=120G
 #SBATCH -t 00:30:00
 #SBATCH -o logs/%x-%j.out
-# 300 steps at full size: checks GPU memory (printed per log line) and speed (s/step) before
-# the long run. If it runs out of memory on a 40 GB A100, use train.batch=2.
+# 300 steps at full size (batch 2 x 2 accumulation, as on a 40 GB A100): checks GPU memory
+# (printed per log line) and speed (s/step) before the long run.
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 require_gpu
 uv run --extra dl python -I scripts/train_inpainting.py --config configs/inpaint3d.yaml --set \

@@ -13,11 +13,13 @@
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 require_gpu
 
-# 80 GB A100 -> batch 4; 40 GB -> batch 2 (same number of patches seen: steps doubled)
+# Effective batch 4 on any A100: 80 GB -> batch 4; 40 GB -> batch 2 x 2 accumulation
+# (batch 4 needs > 38 GB: the 40 GB smoke test ran out of memory).
 MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
-if [ "$MEM" -gt 60000 ]; then BATCH=4; STEPS=120000; else BATCH=2; STEPS=240000; fi
-echo "GPU memory ${MEM} MiB -> batch $BATCH, $STEPS steps"
+if [ "$MEM" -gt 60000 ]; then BATCH=4; ACCUM=1; else BATCH=2; ACCUM=2; fi
+STEPS="${STEPS:-120000}"
+echo "GPU memory ${MEM} MiB -> batch $BATCH x accum $ACCUM, $STEPS steps"
 
 uv run --extra dl python -I scripts/train_inpainting.py --config configs/inpaint3d.yaml --set \
   data.cache="$CACHE" data.splits="$CACHE/splits.json" train.out="$RUNS/inpaint3d" \
-  train.batch=$BATCH train.steps=$STEPS train.workers=30
+  train.batch=$BATCH train.accum=$ACCUM train.steps=$STEPS train.workers=30
