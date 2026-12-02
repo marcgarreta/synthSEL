@@ -28,7 +28,7 @@ CKPT=$LUSTRE/synthsel_runs/inpaint3d/step_020000.pt sbatch slurm/04_simulate_eva
 Monitor: `squeue -u $USER`, `tail -f logs/synthsel-train-*.out`,
 `column -s, -t $LUSTRE/synthsel_runs/inpaint3d/log.csv | tail`.
 
-Interactive debugging: `salloc -p short --gres=gpu:a100:1 -c 16 --mem=64G -t 02:00:00`.
+Interactive debugging: `salloc -p short --gres=gpu:a100:1 -c 32 --mem=120G -t 02:00:00` (FT3 requires 32 CPUs per GPU).
 
 ## Outputs
 
