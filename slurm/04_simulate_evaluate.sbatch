@@ -11,6 +11,7 @@
 #   CKPT=$RUNS/inpaint3d/step_020000.pt sbatch slurm/04_simulate_evaluate.sbatch
 # LIMIT (default 30) = test pairs simulated; 0 = all.
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
+require_gpu
 CKPT="${CKPT:-$RUNS/inpaint3d/last.pt}"
 LIMIT="${LIMIT:-30}"
 TAG="${TAG:-$(basename "$CKPT" .pt)}"
