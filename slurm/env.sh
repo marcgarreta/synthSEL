@@ -13,3 +13,10 @@ export UV_CACHE_DIR="${UV_CACHE_DIR:-$LUSTRE/.uv-cache}"
 export PYTHONUNBUFFERED=1
 cd "$REPO" || exit 1
 mkdir -p "$RUNS" "$SIM" "$RESULTS" logs
+
+# Fail fast if the job has a GPU but torch cannot use it (e.g. driver too old for the wheel).
+require_gpu() {
+  nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv || exit 1
+  uv run --extra dl python -c "import torch, sys; ok = torch.cuda.is_available(); print('torch', torch.__version__, 'cuda', torch.version.cuda, 'available', ok); sys.exit(0 if ok else 1)" \
+    || { echo "ERROR: torch cannot use the GPU (driver/CUDA mismatch?)"; exit 1; }
+}

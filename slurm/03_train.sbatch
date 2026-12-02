@@ -11,7 +11,7 @@
 #   sbatch --dependency=afterany:$j slurm/03_train.sbatch     # continues where it stopped
 # 1-day walltime schedules faster than 3 days on a busy cluster; chain 2-3 jobs.
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
-nvidia-smi --query-gpu=name,memory.total --format=csv
+require_gpu
 
 # 80 GB A100 -> batch 4; 40 GB -> batch 2 (same number of patches seen: steps doubled)
 MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
