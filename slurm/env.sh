@@ -1,7 +1,7 @@
 # Shared settings for the CESGA FinisTerrae III jobs. Sourced by every sbatch script.
 # Edit the paths once here. $LUSTRE is the fast scratch file system on FT3.
 
-export REPO="${REPO:-$HOME/synthSEL}"
+export REPO="${REPO:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}}"   # the clone you run sbatch from
 export DATA_ROOT="${DATA_ROOT:-$LUSTRE/imaginem_longitudinal}"   # raw pairs, copied with rsync
 export CACHE="${CACHE:-$LUSTRE/imaginem_cache}"                  # written by 01_prepare
 export RUNS="${RUNS:-$LUSTRE/synthsel_runs}"                     # checkpoints and logs
