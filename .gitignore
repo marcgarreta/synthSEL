@@ -38,3 +38,7 @@ thesis/**/*.toc
 thesis/**/*.synctex.gz
 thesis/**/*.fdb_latexmk
 thesis/**/*.fls
+
+# SLURM logs and large evaluation arrays
+logs/
+results/**/*.npz

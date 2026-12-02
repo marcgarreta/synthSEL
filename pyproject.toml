@@ -12,11 +12,12 @@ dependencies = [
     "scipy>=1.11",
     "nibabel>=5.2",
     "pyyaml>=6.0",
+    "simpleitk>=2.5.7",
 ]
 
 [project.optional-dependencies]
-# Heavy deep-learning stack, only needed for diffusion-based synthesis (MSRepaint, LeFusion...)
-dl = ["torch>=2.3", "monai>=1.4"]
+# Deep-learning stack for the 3D diffusion inpainting model (synthsel.diffusion)
+dl = ["torch>=2.9", "monai>=1.4", "einops>=0.8"]
 viz = ["matplotlib>=3.8", "jupyter>=1.0"]
 
 [dependency-groups]

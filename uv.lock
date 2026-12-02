@@ -447,6 +447,15 @@ wheels = [
 ]
 
 [[package]]
+name = "einops"
+version = "0.8.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/2c/77/850bef8d72ffb9219f0b1aac23fbc1bf7d038ee6ea666f331fa273031aa2/einops-0.8.2.tar.gz", hash = "sha256:609da665570e5e265e27283aab09e7f279ade90c4f01bcfca111f3d3e13f2827", size = 56261, upload-time = "2026-01-26T04:13:17.638Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2a/09/f8d8f8f31e4483c10a906437b4ce31bdf3d6d417b73fe33f1a8b59e34228/einops-0.8.2-py3-none-any.whl", hash = "sha256:54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193", size = 65638, upload-time = "2026-01-26T04:13:18.546Z" },
+]
+
+[[package]]
 name = "executing"
 version = "2.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1098,15 +1107,15 @@ wheels = [
 
 [[package]]
 name = "monai"
-version = "1.6.1"
+version = "1.6.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "torch" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1b/b0/c1d19d39824e07d0fe911829a61aef410aaaf84cd5c3fce8fd58def31ab1/monai-1.6.1.tar.gz", hash = "sha256:e24ae4bb944f1779b7a6445acc4ff2efd9cc504d05dffe2498c49af117350136", size = 1336418, upload-time = "2026-09-27T19:40:25.342Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/85/77/37ef0d122cba1114729341f0eb7ea498d719eb14636d3d92be9fac685ba4/monai-1.6.2.tar.gz", hash = "sha256:f9b9cf191b2d34c771875a2858453d2d1b68847040c003fae3f6dfaa205d942a", size = 1438165, upload-time = "2026-11-18T15:39:52.793Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/67/cd/e9d2ff282a9691a810d9a3b61064989d8577c4a0c6406639a9077993a2d1/monai-1.6.1-py3-none-any.whl", hash = "sha256:dbd3b1dd309e752e0477ed73fde03b92f80ac74bfb8a8c4260f018b5d6ab2b0b", size = 1677458, upload-time = "2026-09-27T19:40:21.758Z" },
+    { url = "https://files.pythonhosted.org/packages/38/2f/a1dcb0f1b0ed5b6aa783a83afaa88abf2ca6e4c0f3db9ed90e7683c0c0d5/monai-1.6.2-py3-none-any.whl", hash = "sha256:3244f9f243aa43aa2eb37ee1f00ad5e25708511e906131f425f72ed2dd631cbc", size = 1716516, upload-time = "2026-11-18T15:39:50.188Z" },
 ]
 
 [[package]]
@@ -1884,6 +1893,23 @@ wheels = [
 ]
 
 [[package]]
+name = "simpleitk"
+version = "2.5.7"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b3/2f/ffb3e868f8ca2bcecd187d6574273412d4b37a4901a09162dfa4d0152f74/simpleitk-2.5.7-cp311-abi3-macosx_10_9_x86_64.whl", hash = "sha256:97e669b4d3044fa738447324c69712a94f3390d6d1c65d4141430ea8acc220db", size = 42670719, upload-time = "2026-10-30T18:47:27.584Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/f3/cba6f496de543292163c79546db93f81a0884df9bae9a5b7da19ee95b504/simpleitk-2.5.7-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:f291cdbfba42dbf40ad94c6f67d504a679089e2e467680f03e99234a50b2a0fd", size = 38240677, upload-time = "2026-10-30T18:47:48.188Z" },
+    { url = "https://files.pythonhosted.org/packages/13/f8/759cc1c8145ea649b77b52b642a0b176f0c340e2e4300a2440a7655732cd/simpleitk-2.5.7-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:77ed0c7a55663a92b3be17fc80e4ea50fdab68c7045cfd1695b0a1032bb085b2", size = 48066081, upload-time = "2026-10-30T18:48:25.086Z" },
+    { url = "https://files.pythonhosted.org/packages/91/5f/e70379c1d8b03afa3010f94cfa49c527c12ba2b3596bb96df6f09af79aa0/simpleitk-2.5.7-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ed2dcb431771baadb4f18a55771c87928e4c04b88072826eee7d4cd3091e4aac", size = 52772324, upload-time = "2026-10-30T18:48:01.819Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/3b/ec8a83fcf9754018807e561b37bf5ce349189ab54aeabe9fe529ecffa80d/simpleitk-2.5.7-cp311-abi3-win_amd64.whl", hash = "sha256:6efa5219953c796fb3c81d17d1fa4e86e4e1a6d8c042a430fcc8044f1ab6e20f", size = 18897700, upload-time = "2026-10-30T18:48:15.547Z" },
+    { url = "https://files.pythonhosted.org/packages/85/06/e71377311635a7a14420fc19fef4ee5da10021a9cd3e42581978cd92fb71/simpleitk-2.5.7-cp314-cp314t-macosx_10_9_x86_64.whl", hash = "sha256:b1283dfb2c011e1f3104899500ba731e3a899cccdec20ca06c3596556a24d87c", size = 42696728, upload-time = "2026-10-30T18:47:30.814Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/86/b4bb2e78d61ed1033e87e6dbd65b6612fa28ff2f20b11b7681f3770c31d1/simpleitk-2.5.7-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:bf4224ab8103d96858ddcddd9a5c5ba883bf5168fb8d68a05679a9cf7e5dbfb8", size = 38238172, upload-time = "2026-10-30T18:47:50.623Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/2b/cbda510d0f18e6ba31a69fbc7510ea0f33820e9e09b0fca2dbe2bf947293/simpleitk-2.5.7-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:c8d09d1b7c394ec2e721a8a8ded3025ebc46acb2d57d4d6d9c808abe9a6af1b7", size = 47939413, upload-time = "2026-10-30T18:48:27.918Z" },
+    { url = "https://files.pythonhosted.org/packages/43/67/d8bebe1f7871781260f0a7154e3c6687c776a8f1656b1a1a7c27fa2ced27/simpleitk-2.5.7-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:e745fcb77ea8c2416a82f62b4e873909d15612eb407ac01691b205cd3f62d362", size = 52626867, upload-time = "2026-10-30T18:48:04.63Z" },
+    { url = "https://files.pythonhosted.org/packages/42/2d/4ede6031fdc7a575a5ad4e281913de830ea0ff5b5dcface5fa981e3570e8/simpleitk-2.5.7-cp314-cp314t-win_amd64.whl", hash = "sha256:79b5bf534030996d7887a7def6e686176a9633306b021e97725d7ac1da30eca9", size = 19496051, upload-time = "2026-10-30T18:48:17.731Z" },
+]
+
+[[package]]
 name = "six"
 version = "1.17.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1936,10 +1962,12 @@ dependencies = [
     { name = "numpy" },
     { name = "pyyaml" },
     { name = "scipy" },
+    { name = "simpleitk" },
 ]
 
 [package.optional-dependencies]
 dl = [
+    { name = "einops" },
     { name = "monai" },
     { name = "torch" },
 ]
@@ -1957,6 +1985,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "einops", marker = "extra == 'dl'", specifier = ">=0.8" },
     { name = "jupyter", marker = "extra == 'viz'", specifier = ">=1.0" },
     { name = "matplotlib", marker = "extra == 'viz'", specifier = ">=3.8" },
     { name = "monai", marker = "extra == 'dl'", specifier = ">=1.4" },
@@ -1964,7 +1993,8 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "scipy", specifier = ">=1.11" },
-    { name = "torch", marker = "extra == 'dl'", specifier = ">=2.3" },
+    { name = "simpleitk", specifier = ">=2.5.7" },
+    { name = "torch", marker = "extra == 'dl'", specifier = ">=2.9" },
 ]
 provides-extras = ["dl", "viz"]
 
