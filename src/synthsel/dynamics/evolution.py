@@ -22,7 +22,9 @@ The image side (painting the grown rim as lesion, the eroded rim as healthy tiss
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from typing import Any
 
 import numpy as np
 from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter, label
@@ -63,6 +65,7 @@ class LesionChange:
     volume_after_mm3: float
     distance_mm: float = 0.0  # border displacement requested (+ grow, - shrink)
     blocked_fraction: float = 0.0  # share of the requested growth shell that was not allowed
+    donor: str = ""  # for new lesions shaped from a real lesion: its donor pair
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -76,6 +79,12 @@ class EvolutionStep:
     to_lesion: np.ndarray  # bool: healthy before, lesion now (grown rims and new lesions)
     to_healthy: np.ndarray  # bool: lesion before, healthy now (eroded rims)
     changes: list[LesionChange] = field(default_factory=list)
+    # new lesion id -> (placement slices, payload of the shape source, e.g. a BankLesion)
+    sources: dict[int, tuple[tuple[slice, ...], Any]] = field(default_factory=dict)
+
+
+# A shape source returns (binary shape crop, payload) for a new lesion; None = random blobs.
+ShapeSource = Callable[[np.random.Generator], tuple[np.ndarray, Any]]
 
 
 def components(mask: np.ndarray) -> np.ndarray:
@@ -181,7 +190,8 @@ def assign_kinds(labels: np.ndarray, spacing: tuple[float, ...], cfg: EvolutionC
 
 def evolve_step(labels: np.ndarray, allowed: np.ndarray, spacing: tuple[float, ...],
                 kinds: dict[int, str], rates: dict[int, float], step: int,
-                cfg: EvolutionConfig, rng: np.random.Generator) -> EvolutionStep:
+                cfg: EvolutionConfig, rng: np.random.Generator,
+                shape_source: ShapeSource | None = None) -> EvolutionStep:
     """Apply one step of change to `labels`.
 
     Args:
@@ -190,6 +200,8 @@ def evolve_step(labels: np.ndarray, allowed: np.ndarray, spacing: tuple[float, .
         kinds: change type of each existing lesion (see `assign_kinds`); missing ids are stable.
         rates: border displacement in mm per step for grow/shrink lesions.
         step: index written into the change records (1 = first follow-up).
+        shape_source: shapes for new lesions (e.g. `LesionBank.sample`, real lesion shapes);
+            default: random smooth blobs with log-uniform volume.
     """
     voxel = float(np.prod(spacing))
     out = labels.copy()
@@ -222,25 +234,35 @@ def evolve_step(labels: np.ndarray, allowed: np.ndarray, spacing: tuple[float, .
     n_new = int(rng.integers(cfg.n_new[0], cfg.n_new[1] + 1))
     free = allowed & ~_others_blocked(out, -1, cfg.gap_voxels + 1)
     next_id = (max(ids) if ids else 0) + 1
+    sources: dict[int, tuple[tuple[slice, ...], Any]] = {}
     for _ in range(n_new):
-        lo, hi = np.log(cfg.new_volume_mm3[0]), np.log(cfg.new_volume_mm3[1])
-        vol = float(np.exp(rng.uniform(lo, hi)))  # log-uniform: many small, few large
-        blob = random_blob(vol, spacing, rng)
+        payload = None
+        if shape_source is None:
+            lo, hi = np.log(cfg.new_volume_mm3[0]), np.log(cfg.new_volume_mm3[1])
+            vol = float(np.exp(rng.uniform(lo, hi)))  # log-uniform: many small, few large
+            blob = random_blob(vol, spacing, rng)
+        else:
+            blob, payload = shape_source(rng)
         sl = place_blob(blob, free, rng)
         if sl is None:
             continue
         region = out[sl]
         region[blob] = next_id
         free[sl] &= ~binary_dilation(blob, STRUCT_26, iterations=cfg.gap_voxels + 1)
-        changes.append(LesionChange(next_id, step, "new", 0.0, float(blob.sum()) * voxel))
+        changes.append(LesionChange(next_id, step, "new", 0.0, float(blob.sum()) * voxel,
+                                    donor=getattr(payload, "donor", "")))
+        if payload is not None:
+            sources[next_id] = (sl, payload)
         next_id += 1
     before_any, after_any = labels > 0, out > 0
-    return EvolutionStep(out, after_any & ~before_any, before_any & ~after_any, changes)
+    return EvolutionStep(out, after_any & ~before_any, before_any & ~after_any, changes,
+                         sources)
 
 
 def evolve_sequence(baseline: np.ndarray, allowed: np.ndarray, spacing: tuple[float, ...],
                     n_steps: int, rng: np.random.Generator,
-                    cfg: EvolutionConfig | None = None) -> list[EvolutionStep]:
+                    cfg: EvolutionConfig | None = None,
+                    shape_source: ShapeSource | None = None) -> list[EvolutionStep]:
     """Evolve a baseline lesion map over `n_steps` follow-ups.
 
     Each baseline lesion gets one kind and one constant rate for the whole sequence, so a
@@ -255,7 +277,7 @@ def evolve_sequence(baseline: np.ndarray, allowed: np.ndarray, spacing: tuple[fl
              for lid, k in kinds.items() if k in ("grow", "shrink")}
     steps = []
     for s in range(1, n_steps + 1):
-        step = evolve_step(labels, allowed, spacing, kinds, rates, s, cfg, rng)
+        step = evolve_step(labels, allowed, spacing, kinds, rates, s, cfg, rng, shape_source)
         steps.append(step)
         labels = step.labels
     return steps
