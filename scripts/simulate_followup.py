@@ -1,15 +1,20 @@
 """Simulate synthetic follow-ups with known per-lesion change from real ImaginEM baselines.
 
 For each pair, the baseline lesions (label 1) are evolved over --steps time points
-(`synthsel.dynamics.evolution`), and each step is rendered into the image either with the
-heuristic baseline or with the trained diffusion model (or both, from the same masks, so the
-two renderers are compared on identical changes).
+(`synthsel.dynamics.evolution`). New lesions take the shape of real lesions of training-split
+donors (`LesionBank`, --no-bank for random blobs). Each step is rendered with one or more
+renderers, all on the same masks, so they are compared on identical changes:
 
-    # heuristic only (no GPU needed)
-    uv run python -I scripts/simulate_followup.py --pairs test --render heuristic --limit 5
-    # both renderers, on GPU
+    heuristic   training-free intensity rule (lower bound)
+    published   CarveMix for new lesions, NiftySeg patch-based filling (Prados et al., 2016)
+                for shrinkage, heuristic for growth (no published method edits a rim)
+    diffusion   the trained 3D inpainting model
+
+    # no GPU needed
+    uv run python -I scripts/simulate_followup.py --pairs test --render heuristic published
+    # all three, on GPU
     uv run --extra dl python -I scripts/simulate_followup.py --pairs test \
-        --render heuristic diffusion --checkpoint runs/inpaint3d/last.pt
+        --render heuristic published diffusion --checkpoint runs/inpaint3d/last.pt
 
 Writes to <out>/<pair>/:
     t0_flair.nii.gz, t0_t1.nii.gz             the real baseline (copied, original scale)
@@ -28,7 +33,9 @@ import nibabel as nib
 import numpy as np
 
 from synthsel.data.imaginem import denormalise, load_cached, uncrop
+from synthsel.dynamics.bank import LesionBank
 from synthsel.dynamics.evolution import EvolutionConfig, components, evolve_sequence
+from synthsel.dynamics.published import find_fill_lesions, render_step_published
 from synthsel.dynamics.render import estimate_contrast, render_step
 from synthsel.synthesis.copy_paste import csf_mask
 
@@ -47,7 +54,9 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--steps", type=int, default=3, help="follow-ups (>= 3 for true SELs)")
     ap.add_argument("--render", nargs="+", default=["heuristic"],
-                    choices=["heuristic", "diffusion"])
+                    choices=["heuristic", "published", "diffusion"])
+    ap.add_argument("--no-bank", action="store_true", help="random blobs for new lesions")
+    ap.add_argument("--bank-size", type=int, default=2000)
     ap.add_argument("--checkpoint", type=Path)
     ap.add_argument("--ddim-steps", type=int, default=100)
     ap.add_argument("--flair-only", action="store_true", help="diffusion sees FLAIR only")
@@ -74,6 +83,13 @@ def main() -> None:
         model, mcfg = load_model(args.checkpoint, device)
         size = mcfg["patch"]
 
+    exe = find_fill_lesions() if "published" in args.render else None
+    shape_source = None
+    if not args.no_bank:  # real lesion shapes from training-split donors (never test patients)
+        donors = json.loads((args.cache / "splits.json").read_text())["train"]
+        bank = LesionBank(str(args.cache), donors, max_lesions=args.bank_size, seed=args.seed)
+        shape_source = bank.sample
+        print(f"lesion bank: {len(bank)} real lesions from {len(donors)} donor pairs")
     cfg = EvolutionConfig(p_grow=args.p_grow, grow_mm=tuple(args.grow_mm))
     for n, name in enumerate(pairs):
         t0 = time.time()
@@ -83,7 +99,8 @@ def main() -> None:
         brain = image[0] != 0
         base = components(pair.lesions("baseline"))
         allowed = brain & ~csf_mask(image[1], brain) & ~(pair.seg > 1)  # no real new lesions
-        steps = evolve_sequence(base, allowed, pair.spacing, args.steps, rng, cfg)
+        steps = evolve_sequence(base, allowed, pair.spacing, args.steps, rng, cfg,
+                                shape_source)
 
         out = args.out / name
         out.mkdir(parents=True, exist_ok=True)
@@ -91,12 +108,16 @@ def main() -> None:
             save(image[c], pair.meta, out / f"t0_{ch.split('_')[0]}.nii.gz", ch)
         save(base.astype(np.int16), pair.meta, out / "t0_labels.nii.gz")
         contrast = estimate_contrast(image, base > 0, brain) if base.any() else None
+        hkw = {"contrast": contrast} if contrast else {}
         for renderer in args.render:
+            rrng = np.random.default_rng((args.seed, n, 1))  # same noise for every renderer
             current, before = image, base
             for k, st in enumerate(steps, 1):
                 if renderer == "heuristic":
-                    current = render_step(current, before, st, brain, rng,
-                                          **({"contrast": contrast} if contrast else {}))
+                    current = render_step(current, before, st, brain, rrng, **hkw)
+                elif renderer == "published":
+                    current = render_step_published(current, before, st, brain, pair.spacing,
+                                                    rrng, exe, **hkw)
                 else:
                     current = render_step_diffusion(model, current, st, brain, size,
                                                     steps=args.ddim_steps, device=device,

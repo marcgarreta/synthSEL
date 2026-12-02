@@ -12,8 +12,14 @@ Edit a **real** baseline scan instead of generating a whole new one:
    type (stable, concentric growth = SEL-like, shrinkage) and a constant rate in mm per step;
    new lesions appear. The change of every lesion is known exactly. Several steps give >= 3
    time points, the full SEL criterion.
-2. **Rendering**: only the voxels whose state changed are repainted:
-   - heuristic baseline (`synthsel.dynamics.render`): lesion / tissue intensity statistics;
+2. **Rendering**: only the voxels whose state changed are repainted, by three renderers on
+   the *same* masks (new lesions take the shape of real training-split lesions, `LesionBank`):
+   - **heuristic** (`synthsel.dynamics.render`), own training-free rule and lower bound:
+     neighbourhood intensity statistics plus smoothed noise, in the spirit of lesion filling
+     (Battaglini et al., 2012);
+   - **published** (`synthsel.dynamics.published`): CarveMix copy-paste for new lesions
+     (Zhang X. et al., 2021) and NiftySeg patch-based filling for shrinkage (Prados et al.,
+     2016); growth falls back to the heuristic, since no published method edits a rim;
    - **3D mask-conditioned diffusion inpainting** (`synthsel.diffusion`): LeFusion-style 3D
      patches, MSRepaint-style bidirectional (paint lesion or healthy tissue), trained on
      ImaginEM FLAIR + T1, z-scored (the tutor's choices: 3D patches, z-score, FLAIR).
@@ -85,6 +91,18 @@ real baseline (test split) ─► evolution: grow / shrink / new / stable, steps
 | MSRepaint | bidirectional repaint, simulated evolution | 3D patches; quantitative evaluation on many subjects instead of one visual case |
 | Long-MS-Diff | follow-up conditioned on baseline | 3D; growth of pre-existing lesions, not only new ones |
 | CarveMix / copy-paste | static baseline (T3) | — |
+
+## References for the baselines
+
+- Battaglini, M., Jenkinson, M., & De Stefano, N. (2012). Evaluating and reducing the impact of
+  white matter lesions on brain volume measurements. *Human Brain Mapping*, 33(9), 2062-2071.
+- Prados, F., Cardoso, M. J., Kanber, B., Ciccarelli, O., Kapoor, R., Gandini Wheeler-Kingshott,
+  C. A. M., & Ourselin, S. (2016). A multi-time-point modality-agnostic patch-based method for
+  lesion filling in multiple sclerosis. *NeuroImage*, 139, 376-384.
+  https://doi.org/10.1016/j.neuroimage.2016.06.053
+- Zhang, X., Liu, C., Ou, N., Zeng, X., Xiong, X., Yu, Y., Liu, Z., & Ye, C. (2021). CarveMix: A
+  simple data augmentation method for brain lesion segmentation. *MICCAI 2021*, LNCS 12901,
+  196-205 (pages to check against Springer). arXiv:2108.06883
 
 ## Known limitations
 
