@@ -101,15 +101,17 @@ def change_agreement(inserted: np.ndarray, measured: np.ndarray) -> dict[str, fl
     return out
 
 
-def detection_table(kinds: list[str], measured_change: np.ndarray,
+def detection_table(inserted_change: np.ndarray, measured_change: np.ndarray,
                     volume_before: np.ndarray, rel_threshold: float = 0.1
                     ) -> dict[str, float]:
     """Sensitivity/specificity of calling a lesion "enlarging" when it grows by > threshold.
 
-    Ground truth: kind == "grow". A lesion is called enlarging when its measured change is
-    larger than `rel_threshold` of its baseline volume. Cohen's kappa is included.
+    Ground truth: the *inserted* change exceeds `rel_threshold` of the baseline volume (not
+    the "grow" label: a sub-voxel growth rate can leave the binary mask unchanged). A lesion is
+    called enlarging when its *measured* change exceeds the same threshold. Cohen's kappa is
+    included.
     """
-    truth = np.asarray([k == "grow" for k in kinds])
+    truth = np.asarray(inserted_change) > rel_threshold * np.asarray(volume_before)
     called = np.asarray(measured_change) > rel_threshold * np.asarray(volume_before)
     tp, tn = float((truth & called).sum()), float((~truth & ~called).sum())
     fp, fn = float((~truth & called).sum()), float((truth & ~called).sum())

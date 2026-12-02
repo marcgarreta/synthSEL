@@ -133,7 +133,7 @@ def main() -> None:
             meas = np.asarray([r[key] for r in rr])
             s[f"agreement_{method}"] = ev.change_agreement(ins, meas)
             s[f"detection_{method}"] = ev.detection_table(
-                [r["kind"] for r in rr], meas, np.asarray([r["volume_before_mm3"] for r in rr]))
+                ins, meas, np.asarray([r["volume_before_mm3"] for r in rr]))
         s["realism_new_lesions"] = ev.compare_distributions(profiles["real"], profiles[renderer])
         summary[renderer] = s
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1))
