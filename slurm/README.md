@@ -8,7 +8,7 @@ Paths live in `slurm/env.sh` (`$LUSTRE` for data, cache, checkpoints).
 ```bash
 # from your machine: code and raw data (patient data never goes to git)
 git push                                  # then on FT3: git clone ... ~/synthSEL
-rsync -av --progress data/raw/imaginem_longitudinal/ <user>@ft3.cesga.es:'$LUSTRE'/imaginem_longitudinal/
+rsync -av --progress data/raw/imaginem_longitudinal/ <user>@ft3.cesga.es:<clone>/data/raw/imaginem_longitudinal/
 
 # on the FT3 login node
 cd ~/synthSEL && bash slurm/00_setup.sh   # uv, Python, CUDA torch, unit tests

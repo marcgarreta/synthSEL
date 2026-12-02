@@ -2,7 +2,7 @@
 # Edit the paths once here. $LUSTRE is the fast scratch file system on FT3.
 
 export REPO="${REPO:-${SLURM_SUBMIT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}}"   # the clone you run sbatch from
-export DATA_ROOT="${DATA_ROOT:-$LUSTRE/imaginem_longitudinal}"   # raw pairs, copied with rsync
+export DATA_ROOT="${DATA_ROOT:-$REPO/data/raw/imaginem_longitudinal}"   # raw pairs, inside the clone (git-ignored)
 export CACHE="${CACHE:-$LUSTRE/imaginem_cache}"                  # written by 01_prepare
 export RUNS="${RUNS:-$LUSTRE/synthsel_runs}"                     # checkpoints and logs
 export SIM="${SIM:-$LUSTRE/synthsel_sim}"                        # simulated follow-ups
