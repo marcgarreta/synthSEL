@@ -1,0 +1,94 @@
+# Design: 3D synthetic follow-ups with known per-lesion change
+
+Decision of 2026-12-02. It concretises the "model to be chosen" of the M2 method (§1.5) and
+answers the research gap stated in the M2 (§2.6): *no method models the growth of pre-existing
+lesions or ensures that stable lesions keep the same appearance between time points*.
+
+## Idea
+
+Edit a **real** baseline scan instead of generating a whole new one:
+
+1. **Mask evolution** (`synthsel.dynamics.evolution`): each baseline lesion is assigned a change
+   type (stable, concentric growth = SEL-like, shrinkage) and a constant rate in mm per step;
+   new lesions appear. The change of every lesion is known exactly. Several steps give >= 3
+   time points, the full SEL criterion.
+2. **Rendering**: only the voxels whose state changed are repainted:
+   - heuristic baseline (`synthsel.dynamics.render`): lesion / tissue intensity statistics;
+   - **3D mask-conditioned diffusion inpainting** (`synthsel.diffusion`): LeFusion-style 3D
+     patches, MSRepaint-style bidirectional (paint lesion or healthy tissue), trained on
+     ImaginEM FLAIR + T1, z-scored (the tutor's choices: 3D patches, z-score, FLAIR).
+     Built with MONAI (`DiffusionModelUNet`, spatial_dims=3, 68.6 M parameters;
+     `DDPMScheduler`/`DDIMScheduler`, cosine schedule, v-prediction). **Contrast dropout**
+     (one of FLAIR/T1 hidden in 30 % of training samples) makes it usable with FLAIR + T1 or
+     either alone.
+
+Why pixel space and not latent diffusion (MAISI, BrLP): latent models compress about 4x per
+axis, so a 3-4 mm lesion or a 1 mm rim of growth (the SEL signal) falls below one latent voxel.
+Editing small regions of a real scan in 3D patches keeps the native ~0.9 mm resolution.
+
+## Data roles
+
+| Dataset | Role | Why |
+|---|---|---|
+| ImaginEM (351 pairs, 3D FLAIR + T1, all lesions labelled) | Training (70 % of patients), validation, test | Largest, 3D, both contrasts, complete masks |
+| MSLesSeg (T1, T2, FLAIR; all lesions per time point; several scanners) | External test of realism and change recovery | Domain shift; complete masks |
+| Open MS cross-sectional (30 patients, all lesions) | External test, single centre | Complete masks |
+| MSSEG-2 (FLAIR, new lesions only) | Downstream new-lesion detection test only | Pre-existing lesions are unlabelled, so unusable for training the generator |
+3. **Evaluation** (`synthsel.evaluation.longitudinal`): known change against change measured on
+   the images (threshold and Jacobian of a demons registration), enlarging-lesion detection
+   (sensitivity, specificity, kappa), realism of new lesions against real ImaginEM new lesions
+   (label 2), and inpainting accuracy on held-out patients.
+
+Everything outside the changed voxels is copied from the previous time point, so stable lesions
+and tissue are identical over time by construction.
+
+## Block diagram
+
+```
+ImaginEM (173 patients, 351 pairs, FLAIR+T1, labels 1=pre-existing 2=new)
+  │  prepare_imaginem.py: z-score, brain crop, float16 cache, patient-level split 70/10/20
+  ▼
+┌──────────────────────────── training (train split) ────────────────────────────┐
+│ InpaintPatches: 96³ patches; regions = whole lesion | lesion rim | healthy blob │
+│ UNet3D + v-prediction diffusion; input [x_t, image with R blanked, R, L]        │
+└──────────────────────────────────────┬──────────────────────────────────────────┘
+                                       │ checkpoint
+real baseline (test split) ─► evolution: grow / shrink / new / stable, steps t1..t3
+                                       │ masks + known change (changes.json)
+                    ┌──────────────────┴──────────────────┐
+             heuristic render                    diffusion inpainting (DDIM)
+                    └──────────────────┬──────────────────┘
+                                       ▼
+          evaluation: known vs measured change (threshold, Jacobian) · detection κ
+                      realism vs real new lesions · inpainting MAE/PSNR/SSIM
+```
+
+## Specifications
+
+| Id | Specification | Verified by |
+|---|---|---|
+| S1 | Inputs: ImaginEM 3D FLAIR + T1, z-scored inside the brain, split by patient | `prepare_imaginem.py`, `test_split_by_patient_has_no_leak` |
+| S2 | Every synthetic change is known exactly per lesion (volume before/after, type, rate) | `test_evolution_known_change_is_exact` |
+| S3 | Voxels outside the changed region are identical to the previous time point | `test_render_keeps_unchanged_voxels`, `test_sample_keeps_outside_region`, `test_inpaint_regions_only_touches_region` |
+| S4 | Growth is concentric in mm (anisotropic voxels), monotonic over >= 3 steps; lesions never merge | `test_grow_*`, `test_lesions_never_merge` |
+| S5 | The inserted change is recoverable from the images (slope near 1, high correlation, kappa) | `evaluate_followup.py` |
+| S6 | Synthetic lesions match real new lesions in contrast, texture and edge (KS, Wasserstein) | `evaluate_followup.py` |
+| S7 | The diffusion model beats a naive fill on held-out patients (MAE, PSNR, SSIM in the region) | `evaluate_inpainting.py` |
+| S8 | Runs on one A100 (40 or 80 GB) within the CESGA walltimes, resumable | `slurm/`, `train_inpainting.py` (resume, atomic checkpoints) |
+
+## Relation to the literature
+
+| Work | What is reused | What differs here |
+|---|---|---|
+| TimeLesSeg (tutor) | FLM change types and proportions | forward in time, growth in mm, realistic images (not domain randomisation) |
+| LeFusion | 3D patch, lesion-focused, background-preserving diffusion | MS, two contrasts, bidirectional (healthy fill) |
+| MSRepaint | bidirectional repaint, simulated evolution | 3D patches; quantitative evaluation on many subjects instead of one visual case |
+| Long-MS-Diff | follow-up conditioned on baseline | 3D; growth of pre-existing lesions, not only new ones |
+| CarveMix / copy-paste | static baseline (T3) | — |
+
+## Known limitations
+
+- ImaginEM labels new lesions but not enlarging ones, so realism of *growth* is judged through
+  the Jacobian and visually, not against labelled real SELs (none exist publicly).
+- No atrophy or scanner change between time points (out of scope in the M2).
+- The CSF exclusion is a T1 percentile heuristic, not a segmentation.

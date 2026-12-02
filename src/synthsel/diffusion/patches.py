@@ -1,0 +1,154 @@
+"""3D patch sampler for training the inpainting model on cached ImaginEM pairs.
+
+Every sample is a cubic patch from one time point of one pair (FLAIR + T1, z-scored), with a
+region R to inpaint and the lesion mask L inside it. Three kinds of training region teach the
+three operations the simulator needs, all with a real image as the target:
+
+- ``lesion``: a whole real lesion plus a 1-3 voxel margin. L = real lesion voxels in R.
+  Teaches painting a lesion (new lesions).
+- ``rim``: the outer shell of a real lesion (its outer 1-3 voxels) plus a 0-1 voxel margin,
+  with the lesion core left visible. Teaches painting a rim next to an existing core, i.e.
+  concentric growth.
+- ``healthy``: a random blob of normal-appearing tissue away from lesions. L = empty.
+  Teaches painting healthy tissue (shrinkage, lesion filling).
+
+Both time points of a pair are used as independent images (lesions at baseline = label 1, at
+follow-up = any label), which doubles the data.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import torch
+from scipy.ndimage import binary_dilation
+from torch.utils.data import Dataset
+
+from synthsel.data.imaginem import Pair, load_cached
+from synthsel.dynamics.evolution import components, random_blob, shrink
+from synthsel.synthesis.copy_paste import STRUCT_26
+
+KIND_P = {"lesion": 0.4, "rim": 0.35, "healthy": 0.25}
+TIMEPOINTS = {"baseline": (0, 1), "followup": (2, 3)}  # channels in the cached image
+
+
+def crop(array: np.ndarray, centre: np.ndarray, size: int, fill: float = 0.0) -> np.ndarray:
+    """Cube of side `size` centred on `centre` (last 3 axes), padded with `fill` at the edges."""
+    shape = np.asarray(array.shape[-3:])
+    lo = np.asarray(centre) - size // 2
+    hi = lo + size
+    src_lo, src_hi = np.maximum(lo, 0), np.minimum(hi, shape)
+    out = np.full((*array.shape[:-3], size, size, size), fill, dtype=array.dtype)
+    dst = tuple(slice(int(a - b), int(c - b)) for a, b, c in zip(src_lo, lo, src_hi, strict=True))
+    src = tuple(slice(int(a), int(b)) for a, b in zip(src_lo, src_hi, strict=True))
+    out[(..., *dst)] = array[(..., *src)]
+    return out
+
+
+class InpaintPatches(Dataset):
+    """Random training patches; `len` is nominal (`samples_per_epoch`), sampling is random."""
+
+    def __init__(self, cache: str, pairs: list[str], size: int = 96,
+                 samples_per_epoch: int = 10_000, kind_p: dict[str, float] | None = None,
+                 min_lesion_voxels: int = 8, seed: int = 0):
+        self.cache, self.pairs, self.size = cache, list(pairs), size
+        self.n = samples_per_epoch
+        kp = kind_p or KIND_P
+        self.kinds, self.kind_p = list(kp), np.asarray(list(kp.values())) / sum(kp.values())
+        self.min_vox = min_lesion_voxels
+        self.seed = seed
+        self._open: dict[str, Pair] = {}
+
+    def __len__(self) -> int:
+        return self.n
+
+    def pair(self, name: str) -> Pair:
+        if name not in self._open:  # memory-mapped, opened once per worker
+            self._open[name] = load_cached(self.cache, name)
+        return self._open[name]
+
+    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+        # torch RNG differs per worker and per epoch, so patches are not repeated
+        rng = np.random.default_rng((self.seed, idx, int(torch.randint(1 << 30, ()))))
+        for _ in range(20):
+            out = self._try(rng)
+            if out is not None:
+                return out
+        raise RuntimeError("could not draw a valid patch in 20 tries")
+
+    def _try(self, rng: np.random.Generator) -> dict[str, torch.Tensor] | None:
+        pair = self.pair(self.pairs[rng.integers(len(self.pairs))])
+        tp = "baseline" if rng.uniform() < 0.5 else "followup"
+        kind = self.kinds[rng.choice(len(self.kinds), p=self.kind_p)]
+        index = [r for r in pair.meta["lesions"][tp] if r[3] >= self.min_vox]
+        if kind != "healthy" and not index:
+            return None
+        if kind == "healthy":
+            centre = self._healthy_centre(pair, rng)
+            if centre is None:
+                return None
+        else:
+            centre = np.asarray(index[rng.integers(len(index))][:3])
+        jitter = rng.integers(-self.size // 8, self.size // 8 + 1, 3)
+        pc = centre + jitter
+        ch = TIMEPOINTS[tp]
+        image = crop(np.asarray(pair.image[list(ch)], np.float32), pc, self.size)
+        seg = crop(np.asarray(pair.seg), pc, self.size)
+        lesions = (seg == 1) if tp == "baseline" else (seg > 0)
+        brain = image[0] != 0
+        local = centre - (pc - self.size // 2)  # the centre voxel inside the patch
+        if kind == "healthy":
+            region = self._healthy_region(local, lesions, brain, pair.spacing, rng)
+        else:
+            comps = components(lesions)
+            lid = comps[tuple(local)]
+            if lid == 0:
+                return None
+            lesion = comps == lid
+            if kind == "lesion":
+                margin = int(rng.integers(1, 4))
+                region = binary_dilation(lesion, STRUCT_26, iterations=margin)
+            else:  # rim: outer shell of the lesion plus a small margin
+                depth = float(rng.uniform(0.8, 2.5))
+                core = shrink(lesion, depth, pair.spacing)
+                if not core.any() or core.sum() == lesion.sum():
+                    return None
+                region = lesion & ~core
+                if rng.uniform() < 0.5:
+                    region = binary_dilation(region, STRUCT_26) & ~core
+        if region is None:
+            return None
+        region &= brain
+        if region.sum() < 4:
+            return None
+        lesion_mask = region & lesions
+        return {
+            "image": torch.from_numpy(image),
+            "region": torch.from_numpy(region[None].astype(np.float32)),
+            "lesion": torch.from_numpy(lesion_mask[None].astype(np.float32)),
+            "brain": torch.from_numpy(brain[None].astype(np.float32)),
+        }
+
+    def _healthy_centre(self, pair: Pair, rng: np.random.Generator) -> np.ndarray | None:
+        """A random brain voxel (sampled from a coarse grid to stay cheap)."""
+        sub = np.asarray(pair.image[0, ::4, ::4, ::4]) > 0.5  # bright-ish: WM on FLAIR z-score
+        pts = np.argwhere(sub)
+        if len(pts) == 0:
+            return None
+        return pts[rng.integers(len(pts))] * 4
+
+    def _healthy_region(self, centre: np.ndarray, lesions: np.ndarray, brain: np.ndarray,
+                        spacing: tuple[float, ...], rng: np.random.Generator
+                        ) -> np.ndarray | None:
+        vol = float(np.exp(rng.uniform(np.log(15), np.log(400))))
+        blob = random_blob(vol, spacing, rng)
+        bs = np.asarray(blob.shape)
+        lo = centre - bs // 2
+        if np.any(lo < 0) or np.any(lo + bs > lesions.shape):
+            return None
+        region = np.zeros(lesions.shape, bool)
+        sl = tuple(slice(int(a), int(a + b)) for a, b in zip(lo, bs, strict=True))
+        region[sl] = blob
+        near = binary_dilation(lesions, STRUCT_26, iterations=2)
+        if (region & near).any() or (region & ~brain).any():
+            return None
+        return region

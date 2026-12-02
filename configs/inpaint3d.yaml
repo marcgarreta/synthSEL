@@ -1,0 +1,36 @@
+# 3D mask-conditioned diffusion inpainting of MS lesions (FLAIR + T1), ImaginEM.
+# Used by scripts/train_inpainting.py; paths are overridden on the command line on CESGA.
+
+data:
+  cache: data/interim/imaginem_cache   # written by scripts/prepare_imaginem.py
+  splits: data/interim/imaginem_cache/splits.json
+  patch: 96                            # voxels per side (about 85-90 mm); divisible by 8
+  kind_p: {lesion: 0.4, rim: 0.35, healthy: 0.25}
+
+model:                  # MONAI DiffusionModelUNet (spatial_dims=3)
+  contrasts: 2          # FLAIR, T1
+  channels: [64, 128, 256, 256]
+  attention: [false, false, false, true]   # self-attention only at 12^3
+  num_res_blocks: 2
+  timesteps: 1000
+  p_drop: 0.3           # contrast dropout: P(hide FLAIR or T1) per training sample
+
+train:
+  steps: 120000
+  batch: 4
+  lr: 1.0e-4
+  warmup: 1000
+  ema: 0.999
+  grad_clip: 1.0
+  workers: 12
+  bf16: true
+  log_every: 100
+  val_every: 2000
+  val_batches: 25
+  ckpt_every: 2000
+  seed: 0
+  out: runs/inpaint3d
+
+sample:
+  steps: 100            # DDIM steps at inference
+  eta: 0.0

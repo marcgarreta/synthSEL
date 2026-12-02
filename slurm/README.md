@@ -1,0 +1,40 @@
+# Running on CESGA FinisTerrae III
+
+All GPUs are A100 (40 or 80 GB; `nvidia-smi` in the job tells which). Jobs use one GPU.
+Paths live in `slurm/env.sh` (`$LUSTRE` for data, cache, checkpoints).
+
+## Once
+
+```bash
+# from your machine: code and raw data (patient data never goes to git)
+git push                                  # then on FT3: git clone ... ~/synthSEL
+rsync -av --progress data/raw/imaginem_longitudinal/ <user>@ft3.cesga.es:'$LUSTRE'/imaginem_longitudinal/
+
+# on the FT3 login node
+cd ~/synthSEL && bash slurm/00_setup.sh   # uv, Python, CUDA torch, unit tests
+```
+
+## Pipeline
+
+```bash
+sbatch slurm/01_prepare.sbatch                       # CPU, ~10 min: cache + splits.json
+sbatch slurm/02_smoke.sbatch                         # 30 min GPU: memory and s/step check
+j=$(sbatch --parsable slurm/03_train.sbatch)         # 1 day, resumes from last.pt
+sbatch --dependency=afterany:$j slurm/03_train.sbatch   # chain to continue
+# as soon as a checkpoint exists (every 2000 steps; step_XXXXXX.pt every 20000):
+CKPT=$LUSTRE/synthsel_runs/inpaint3d/step_020000.pt sbatch slurm/04_simulate_evaluate.sbatch
+```
+
+Monitor: `squeue -u $USER`, `tail -f logs/synthsel-train-*.out`,
+`column -s, -t $LUSTRE/synthsel_runs/inpaint3d/log.csv | tail`.
+
+Interactive debugging: `salloc -p short --gres=gpu:a100:1 -c 16 --mem=64G -t 02:00:00`.
+
+## Outputs
+
+| Path | Content |
+|---|---|
+| `$LUSTRE/synthsel_runs/inpaint3d/` | `last.pt`, `step_*.pt`, `log.csv`, `config.yaml` |
+| `results/inpainting_<ckpt>/` | `summary.json`, `per_region.csv`, `examples.npz` |
+| `$LUSTRE/synthsel_sim/<ckpt>/<pair>/` | synthetic t1-t3 (both renderers), labels, `changes.json` |
+| `results/followup_<ckpt>/` | `summary.json`, `per_lesion.csv` |
