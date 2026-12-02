@@ -131,6 +131,6 @@ def test_agreement_and_detection():
     ins = np.array([10.0, 20.0, 30.0, 0.0])
     a = change_agreement(ins, ins * 1.0)
     assert a["slope"] == pytest.approx(1.0) and a["bias_mm3"] == pytest.approx(0.0)
-    d = detection_table(["grow", "grow", "stable", "stable"], np.array([50, 0, 0, 0]),
+    d = detection_table(np.array([50, 50, 0, 0]), np.array([50, 0, 0, 0]),
                         np.array([100, 100, 100, 100]))
     assert d["sensitivity"] == 0.5 and d["specificity"] == 1.0
