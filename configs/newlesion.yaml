@@ -1,0 +1,30 @@
+# New-lesion segmentation (downstream test of the synthetic follow-ups).
+# Used by scripts/train_newlesion.py; the training cases (the "arm") are given on the command
+# line, e.g. --train data/newlesion/real or --train data/newlesion/synth_diffusion.
+
+data:
+  val: data/newlesion/real_val   # real ImaginEM validation pairs: loss curve only, no selection
+  patch: 96
+  p_pos: 0.5                     # share of patches centred on a new lesion
+
+model:
+  features: [32, 32, 64, 128, 256, 32]   # MONAI BasicUNet
+
+train:
+  steps: 20000        # fixed budget for every arm; the last checkpoint is evaluated
+  batch: 4
+  lr: 3.0e-4
+  warmup: 500
+  weight_decay: 1.0e-5
+  workers: 16
+  bf16: true
+  log_every: 100
+  val_every: 1000
+  val_batches: 25
+  ckpt_every: 1000
+  seed: 0
+
+eval:
+  threshold: 0.5
+  min_voxels: 3       # predicted components smaller than this are removed
+  overlap: 0.5        # sliding-window overlap
