@@ -23,7 +23,14 @@ j=$(sbatch --parsable slurm/03_train.sbatch)         # 1 day, resumes from last.
 sbatch --dependency=afterany:$j slurm/03_train.sbatch   # chain to continue
 # as soon as a checkpoint exists (every 2000 steps; step_XXXXXX.pt every 20000):
 CKPT=$LUSTRE/synthsel_runs/inpaint3d/step_020000.pt sbatch slurm/04_simulate_evaluate.sbatch
+# options: LIMIT=2 (pairs), SKIP_INPAINT=1 (inpainting eval already done, saves ~3 h),
+# GROW_MM="0.1 0.3" (growth mm/step), RENDER="heuristic diffusion" (default), TAG=name
 ```
+
+NiftySeg is not installed on FT3, so the `published` renderer runs locally. The masks depend
+only on the pair, `--seed`, `--limit` and `--grow-mm` (not on the renderers), so use the same
+values as the FT3 job: `uv run python -I scripts/simulate_followup.py --pairs test --limit 30
+--render published --out data/synthetic/followup_<tag>`.
 
 Monitor: `squeue -u $USER`, `tail -f logs/synthsel-train-*.out`,
 `column -s, -t $LUSTRE/synthsel_runs/inpaint3d/log.csv | tail`.
