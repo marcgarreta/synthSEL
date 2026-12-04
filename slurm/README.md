@@ -32,6 +32,23 @@ only on the pair, `--seed`, `--limit` and `--grow-mm` (not on the renderers), so
 values as the FT3 job: `uv run python -I scripts/simulate_followup.py --pairs test --limit 30
 --render published --out data/synthetic/followup_<tag>`.
 
+## Downstream test: new-lesion segmentation
+
+Same 3D U-Net trained on real or synthetic follow-ups, always tested on real pairs
+(`docs/design_dynamic_lesions.md`, "Downstream test").
+
+```bash
+sbatch slurm/05_newlesion_cases.sbatch                # CPU: real + heuristic + CarveMix cases
+CKPT=$LUSTRE/synthsel_runs/inpaint3d/step_120000.pt sbatch slurm/05b_newlesion_diffusion.sbatch
+# MSSEG-2 (external test) is prepared locally (HD-BET on the Mac) and copied to $LUSTRE/newlesion/msseg2
+for a in real heuristic carvemix diffusion real25 real25_heuristic real25_carvemix real25_diffusion; do
+  ARM=$a sbatch slurm/06_newlesion_train.sbatch       # train + evaluate on real_test (+ msseg2)
+done
+```
+
+Each arm uses one GPU; the group GPU limit (`AssocGrpGRES`) queues the rest automatically.
+Synthetic-only arms need their cases first (05 / 05b); `--dependency=afterok:<job>` chains them.
+
 Monitor: `squeue -u $USER`, `tail -f logs/synthsel-train-*.out`,
 `column -s, -t $LUSTRE/synthsel_runs/inpaint3d/log.csv | tail`.
 
@@ -45,3 +62,6 @@ Interactive debugging: `salloc -p short --gres=gpu:a100:1 -c 32 --mem=120G -t 02
 | `results/inpainting_<ckpt>/` | `summary.json`, `per_region.csv`, `examples.npz` |
 | `$LUSTRE/synthsel_sim/<ckpt>/<pair>/` | synthetic t1-t3 (both renderers), labels, `changes.json` |
 | `results/followup_<ckpt>/` | `summary.json`, `per_lesion.csv` |
+| `$LUSTRE/newlesion/<source>/<case>/` | `image.npy` (FLAIR t0, t1), `label.npy` (new lesions), `meta.json` |
+| `$LUSTRE/synthsel_runs/newlesion/<arm>/` | `last.pt`, `log.csv`, `config.yaml`, `cases.json` |
+| `results/newlesion/<arm>/<test set>/` | `summary.json`, `per_case.csv`, a few `*_pred.npz` |

@@ -81,6 +81,35 @@ real baseline (test split) ─► evolution: grow / shrink / new / stable, steps
 | S6 | Synthetic lesions match real new lesions in contrast, texture and edge (KS, Wasserstein) | `evaluate_followup.py` |
 | S7 | The diffusion model beats a naive fill on held-out patients (MAE, PSNR, SSIM in the region) | `evaluate_inpainting.py` |
 | S8 | Runs on one A100 (40 or 80 GB) within the CESGA walltimes, resumable | `slurm/`, `train_inpainting.py` (resume, atomic checkpoints) |
+| S9 | Synthetic follow-ups are useful: a segmenter trained on them finds real new lesions, and adding them to scarce real data helps | `train_newlesion.py`, `evaluate_newlesion.py` |
+
+## Downstream test: new-lesion segmentation (S9)
+
+The tutor's set-up (FLAIR as input, the gold-standard mask as label), applied to the
+longitudinal task that real data can score: **new lesions** (ImaginEM label 2 and MSSEG-2 are
+labelled; enlarging lesions are not labelled anywhere).
+
+- **Task**: input = baseline FLAIR + follow-up FLAIR (z-scored), output = new-lesion mask.
+  MONAI `BasicUNet` (3D, 96³ patches, Dice + CE), `synthsel.segmentation.newlesion`.
+- **Synthetic training cases**: the 241 training baselines, one evolution step with **new
+  lesions only** (1-7 per pair, real training pairs have median 3, IQR 1-7), shaped like real
+  training-split lesions. Growth and shrinkage are left out because their realistic rate is
+  still open. The masks are identical for the three renderers (heuristic, CarveMix, diffusion),
+  so any difference comes from how the lesions are painted.
+- **Scan-to-scan variation** (`rescan_augment`): a synthetic follow-up equals its baseline
+  outside the new lesions, while two real scans differ (mean |t1 - t0| outside lesions about
+  0.35 z-units in ImaginEM). Every training patch, real or synthetic, gets independent
+  intensity scale/offset, bias field, slight blur and noise per time point and a shift of up
+  to 1 voxel of the follow-up, which brings synthetic pairs to about 0.30-0.34.
+- **Arms** (same steps, last checkpoint, no selection on real data): `real` (241 real pairs,
+  reference); `heuristic`, `carvemix`, `diffusion` (synthetic only); `real25` (25 % of the real
+  patients) and `real25_<renderer>` (25 % real + all synthetic of that renderer).
+- **Test** (real only): ImaginEM test split (77 pairs) and MSSEG-2 (40 patients, other scanners;
+  HD-BET brain masks, resampled to 1 mm). Voxel Dice and lesion-wise sensitivity, precision,
+  F1 and false positives per case, as in MSSEG-2.
+- **Reading**: synthetic-only vs `real` says whether the synthetic data alone is realistic
+  enough; `real25_<renderer>` vs `real25` says whether it helps when real labels are scarce;
+  diffusion vs heuristic/CarveMix compares the renderers on a task, not only on image metrics.
 
 ## Relation to the literature
 
