@@ -64,7 +64,7 @@ def panel_rows(folder: Path, rec: dict, lesion: int, half: int, title: str, fig,
                 ax.set_title(f"t{k}" + (" (real)" if k == 0 else ""), fontsize=9)
             if k == 0:
                 ax.set_ylabel(r, fontsize=9)
-    fig.text(0.01, gs_row[0, 0].get_position(fig).y1 + 0.01, title, fontsize=10,
+    fig.text(0.01, gs_row[0, 0].get_position(fig).y1 + 0.032, title, fontsize=10,
              fontweight="bold")
 
 
@@ -84,7 +84,7 @@ def main() -> None:
               if c is not None]
     n_rows = len(blocks) * len(renderers)
     fig = plt.figure(figsize=(2.0 * (rec["steps"] + 1), 2.1 * n_rows + 0.6 * len(blocks)))
-    outer = fig.add_gridspec(len(blocks), 1, hspace=0.25)
+    outer = fig.add_gridspec(len(blocks), 1, hspace=0.4)
     for b, (c, title) in enumerate(blocks):
         gs = outer[b].subgridspec(len(renderers), rec["steps"] + 1, wspace=0.03, hspace=0.03)
         detail = (f"{title}: lesion {c['lesion']}, {c['volume_before_mm3']:.0f} -> "

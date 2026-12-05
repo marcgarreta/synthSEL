@@ -134,3 +134,45 @@ def test_agreement_and_detection():
     d = detection_table(np.array([50, 50, 0, 0]), np.array([50, 0, 0, 0]),
                         np.array([100, 100, 100, 100]))
     assert d["sensitivity"] == 0.5 and d["specificity"] == 1.0
+
+
+def test_pv_growth_is_exact_subvoxel_and_cumulative(scene, rng):
+    brain, base = scene
+    cfg = EvolutionConfig(p_grow=1.0, p_shrink=0.0, growth="pv", grow_pct=(0.05, 0.05),
+                          n_new=(1, 1), new_volume_mm3=(20, 40), min_volume_mm3=1)
+    steps = evolve_sequence(base, brain, SPACING, 3, rng, cfg)
+    for lid in np.unique(base[base > 0]):
+        v0 = float((base == lid).sum())
+        grows = [c for st in steps for c in st.changes if c.lesion == lid and c.kind == "grow"]
+        assert len(grows) == 3
+        for t, c in enumerate(grows, 1):
+            # continuous volume follows V0 (1 + p)^t, and each step starts where the last ended
+            assert c.volume_after_mm3 == pytest.approx(v0 * 1.05**t, rel=1e-3)
+            assert c.volume_after_mm3 - c.volume_before_mm3 > 0  # sub-voxel growth is inserted
+        assert [c.distance_mm for c in grows] == sorted(c.distance_mm for c in grows)
+        assert grows[0].distance_mm < 1.0  # 5 % of a small ball is less than one voxel
+    # coverage is monotonic over time and lives only outside the baseline lesions
+    for a, b in zip(steps, steps[1:]):
+        assert (b.fraction >= a.fraction - 1e-6).all()
+    assert not (steps[-1].fraction[base > 0] > 0).any()
+    # rims are blended, not painted voxel by voxel, and no new lesion lands on a rim
+    for st in steps:
+        assert not (st.to_lesion & (st.owner > 0)).any()
+        new_ids = [c.lesion for c in st.changes if c.kind == "new"]
+        assert not (np.isin(st.labels, new_ids) & (st.owner > 0)).any()
+    final = steps[-1].labels
+    assert components(final > 0).max() == len(np.unique(final[final > 0]))
+
+
+def test_pv_growth_rims_do_not_touch(scene, rng):
+    brain, base = scene
+    cfg = EvolutionConfig(p_grow=1.0, p_shrink=0.0, growth="pv", grow_pct=(0.6, 0.6),
+                          n_new=(0, 0), min_volume_mm3=1)
+    st = evolve_sequence(base, brain, SPACING, 3, rng, cfg)[-1]
+    from scipy.ndimage import binary_dilation
+
+    from synthsel.synthesis.copy_paste import STRUCT_26
+    for lid in np.unique(st.owner[st.owner > 0]):
+        mine = (st.owner == lid) | (base == lid)
+        others = ((st.owner > 0) | (base > 0)) & ~mine
+        assert not (binary_dilation(mine, STRUCT_26) & others).any()

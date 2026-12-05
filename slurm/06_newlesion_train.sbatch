@@ -27,14 +27,18 @@ case "$ARM" in
   real25_*) TRAIN=(--train "$NL/real" --fraction 0.25 --add "$NL/synth_${ARM#real25_}") ;;
   *) echo "unknown ARM $ARM"; exit 1 ;;
 esac
-OUT="$RUNS/newlesion/$ARM"
-echo "arm $ARM: ${TRAIN[*]}"
+# SEED (default 0) repeats an arm: it changes the training seed and, for real25*, which 25 %
+# of the patients are kept. Seeds other than 0 write to <arm>_s<SEED>.
+SEED="${SEED:-0}"
+NAME="$ARM"; [[ "$SEED" != 0 ]] && NAME="${ARM}_s$SEED"
+OUT="$RUNS/newlesion/$NAME"
+echo "arm $ARM seed $SEED: ${TRAIN[*]}"
 
 uv run --extra dl python -I scripts/train_newlesion.py "${TRAIN[@]}" --out "$OUT" \
-  --set data.val="$NL/real_val" train.workers=30 ${STEPS:+train.steps=$STEPS}
+  --set data.val="$NL/real_val" train.workers=30 train.seed="$SEED" ${STEPS:+train.steps=$STEPS}
 
 for TEST in real_test msseg2; do
   [[ -d "$NL/$TEST" ]] || { echo "no $NL/$TEST, skipped"; continue; }
   uv run --extra dl python -I scripts/evaluate_newlesion.py --checkpoint "$OUT/last.pt" \
-    --cases "$NL/$TEST" --out "$RESULTS/newlesion/$ARM/$TEST" --save-pred 3
+    --cases "$NL/$TEST" --out "$RESULTS/newlesion/$NAME/$TEST" --save-pred 3
 done

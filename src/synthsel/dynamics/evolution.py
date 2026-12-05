@@ -16,6 +16,19 @@ run forward in time and with geometric control of growth:
 Lesions never merge: growth is blocked one voxel away from other lesions, so per-lesion
 identity and volume stay well defined (confluence is a stated limitation).
 
+Two growth modes (`EvolutionConfig.growth`):
+
+- ``binary``: the border moves `d` mm per step from the previous step's mask. A voxel is added
+  when its centre is within `d` mm of the lesion, so displacements below one voxel add nothing
+  and never accumulate.
+- ``pv`` (partial volume): growth is measured from the *baseline* border and set as a
+  percentage of the baseline volume per step, compounded (V_t = V_0 (1 + p)^t). Each voxel
+  outside the baseline lesion gets a coverage fraction f = clip(1 + (D_t - dist) / h, 0, 1),
+  with `dist` its distance (mm) to the baseline lesion, `h` the mean voxel size and `D_t` the
+  border displacement solved so that V_0 + sum(f) * voxel = V_t. Sub-voxel growth is therefore
+  represented exactly and accumulates over steps. The binary label map marks f >= 0.5; the
+  image is a blend (1 - f) * tissue + f * lesion (see `scripts/simulate_followup.py`).
+
 The image side (painting the grown rim as lesion, the eroded rim as healthy tissue) is done by
 `synthsel.diffusion.inpaint` or by the heuristic baseline in `synthsel.dynamics.render`.
 """
@@ -52,6 +65,8 @@ class EvolutionConfig:
     min_volume_mm3: float = 10.0  # smaller baseline lesions stay stable
     max_volume_mm3: float = 2500.0  # larger (often confluent) lesions stay stable
     gap_voxels: int = 1  # minimum free voxels kept between two lesions
+    growth: str = "binary"  # "binary" (mm per step) or "pv" (% volume per step, partial volume)
+    grow_pct: tuple[float, float] = (0.02, 0.20)  # pv mode: volume growth per step, uniform
 
 
 @dataclass
@@ -81,6 +96,9 @@ class EvolutionStep:
     changes: list[LesionChange] = field(default_factory=list)
     # new lesion id -> (placement slices, payload of the shape source, e.g. a BankLesion)
     sources: dict[int, tuple[tuple[slice, ...], Any]] = field(default_factory=dict)
+    # pv growth only: coverage fraction (0..1) of grown rims outside the baseline lesions
+    fraction: np.ndarray | None = None
+    owner: np.ndarray | None = None  # pv growth only: growing lesion id of each rim voxel
 
 
 # A shape source returns (binary shape crop, payload) for a new lesion; None = random blobs.
@@ -169,6 +187,82 @@ def _others_blocked(labels: np.ndarray, lesion_id: int, gap: int) -> np.ndarray:
     return others
 
 
+@dataclass
+class GrowthPlan:
+    """Partial-volume growth of all growing lesions over all steps (``pv`` mode)."""
+
+    owner: np.ndarray  # int32: growing lesion that owns each rim voxel (0 = none)
+    fractions: list[np.ndarray]  # per step: float32 coverage of rim voxels (step 1..T)
+    volumes: dict[int, list[float]]  # lesion -> continuous volume at steps 0..T (mm^3)
+    displacement: dict[int, list[float]]  # lesion -> border displacement D_t (mm), steps 0..T
+    blocked: dict[int, float]  # lesion -> share of the target growth that could not be placed
+
+
+def coverage(dist: np.ndarray, displacement: float, h: float) -> np.ndarray:
+    """Fraction of each voxel covered when the border moves `displacement` mm outwards."""
+    return np.clip(1.0 + (displacement - dist) / h, 0.0, 1.0)
+
+
+def plan_pv_growth(labels: np.ndarray, allowed: np.ndarray, spacing: tuple[float, ...],
+                   kinds: dict[int, str], rates: dict[int, float], n_steps: int,
+                   cfg: EvolutionConfig, max_mm: float = 6.0) -> GrowthPlan:
+    """Coverage fractions so that each growing lesion has V_t = V_0 (1 + rate)^t exactly.
+
+    Each lesion grows only into `allowed` voxels that are not within `cfg.gap_voxels` of another
+    lesion or of another growing lesion's rim, so rims never touch.
+    """
+    voxel = float(np.prod(spacing))
+    h = float(np.prod(spacing)) ** (1 / 3)
+    sp = np.asarray(spacing, float)
+    margin = np.ceil(max_mm / sp).astype(int) + 2
+    owner = np.zeros(labels.shape, np.int32)
+    fractions = [np.zeros(labels.shape, np.float32) for _ in range(n_steps)]
+    volumes, displacement, blocked = {}, {}, {}
+    for lid in sorted(k for k, v in kinds.items() if v == "grow"):
+        lesion0 = labels == lid
+        if not lesion0.any():
+            continue
+        idx = np.argwhere(lesion0)
+        lo = np.maximum(idx.min(0) - margin, 0)
+        hi = np.minimum(idx.max(0) + margin + 1, labels.shape)
+        sl = tuple(slice(int(a), int(b)) for a, b in zip(lo, hi, strict=True))
+        les = lesion0[sl]
+        taken = owner > 0
+        if cfg.gap_voxels > 0 and taken.any():
+            taken = binary_dilation(taken, STRUCT_26, iterations=cfg.gap_voxels)
+        ok = (allowed & ~_others_blocked(labels, lid, cfg.gap_voxels) & ~taken)[sl] & ~les
+        dist = distance_transform_edt(~les, sampling=spacing)
+        v0 = float(les.sum()) * voxel
+        rate = rates.get(lid, 0.0)
+
+        def vol(d: float) -> float:
+            return v0 + float(coverage(dist, d, h)[ok].sum()) * voxel
+
+        vols, ds = [v0], [0.0]
+        v_max = vol(max_mm)
+        for t in range(1, n_steps + 1):
+            target = v0 * (1.0 + rate) ** t
+            if target >= v_max:
+                d = max_mm
+            else:
+                a, b = ds[-1], max_mm
+                for _ in range(40):
+                    m = 0.5 * (a + b)
+                    a, b = (m, b) if vol(m) < target else (a, m)
+                d = b
+            f = coverage(dist, d, h) * ok
+            fractions[t - 1][sl] = np.maximum(fractions[t - 1][sl], f.astype(np.float32))
+            vols.append(v0 + float(f.sum()) * voxel)
+            ds.append(d)
+        rim = fractions[n_steps - 1][sl] > 0
+        owner[sl][rim & (owner[sl] == 0)] = lid
+        target_t = v0 * (1.0 + rate) ** n_steps - v0
+        blocked[lid] = round(max(0.0, 1.0 - (vols[-1] - v0) / target_t), 3) if target_t > 0 \
+            else 0.0
+        volumes[lid], displacement[lid] = vols, ds
+    return GrowthPlan(owner, fractions, volumes, displacement, blocked)
+
+
 def assign_kinds(labels: np.ndarray, spacing: tuple[float, ...], cfg: EvolutionConfig,
                  rng: np.random.Generator) -> dict[int, str]:
     """Choose stable / grow / shrink for each baseline lesion (fixed over all steps)."""
@@ -191,7 +285,8 @@ def assign_kinds(labels: np.ndarray, spacing: tuple[float, ...], cfg: EvolutionC
 def evolve_step(labels: np.ndarray, allowed: np.ndarray, spacing: tuple[float, ...],
                 kinds: dict[int, str], rates: dict[int, float], step: int,
                 cfg: EvolutionConfig, rng: np.random.Generator,
-                shape_source: ShapeSource | None = None) -> EvolutionStep:
+                shape_source: ShapeSource | None = None,
+                plan: GrowthPlan | None = None) -> EvolutionStep:
     """Apply one step of change to `labels`.
 
     Args:
@@ -202,6 +297,9 @@ def evolve_step(labels: np.ndarray, allowed: np.ndarray, spacing: tuple[float, .
         step: index written into the change records (1 = first follow-up).
         shape_source: shapes for new lesions (e.g. `LesionBank.sample`, real lesion shapes);
             default: random smooth blobs with log-uniform volume.
+        plan: partial-volume growth plan (``pv`` mode); growing lesions then follow it, their
+            rims are excluded from `to_lesion` (they are blended, not painted voxel by voxel)
+            and kept free of new lesions.
     """
     voxel = float(np.prod(spacing))
     out = labels.copy()
@@ -212,7 +310,13 @@ def evolve_step(labels: np.ndarray, allowed: np.ndarray, spacing: tuple[float, .
         before = float(lesion.sum()) * voxel
         kind = kinds.get(lid, "stable")
         d = rates.get(lid, 0.0)
-        if kind == "grow":
+        if kind == "grow" and plan is not None:
+            frac = plan.fractions[step - 1]
+            out[(plan.owner == lid) & (frac >= 0.5) & (out == 0)] = lid
+            changes.append(LesionChange(
+                lid, step, "grow", plan.volumes[lid][step - 1], plan.volumes[lid][step],
+                plan.displacement[lid][step], plan.blocked.get(lid, 0.0)))
+        elif kind == "grow":
             ok = allowed & ~_others_blocked(out, lid, cfg.gap_voxels)
             target = grow(lesion, d, spacing, np.ones_like(allowed))
             new = grow(lesion, d, spacing, ok)
@@ -233,6 +337,8 @@ def evolve_step(labels: np.ndarray, allowed: np.ndarray, spacing: tuple[float, .
     # new lesions, away from every lesion
     n_new = int(rng.integers(cfg.n_new[0], cfg.n_new[1] + 1))
     free = allowed & ~_others_blocked(out, -1, cfg.gap_voxels + 1)
+    if plan is not None and (plan.owner > 0).any():  # keep future rims free of new lesions
+        free &= ~binary_dilation(plan.owner > 0, STRUCT_26, iterations=cfg.gap_voxels + 1)
     next_id = (max(ids) if ids else 0) + 1
     sources: dict[int, tuple[tuple[slice, ...], Any]] = {}
     for _ in range(n_new):
@@ -255,8 +361,13 @@ def evolve_step(labels: np.ndarray, allowed: np.ndarray, spacing: tuple[float, .
             sources[next_id] = (sl, payload)
         next_id += 1
     before_any, after_any = labels > 0, out > 0
-    return EvolutionStep(out, after_any & ~before_any, before_any & ~after_any, changes,
-                         sources)
+    to_lesion = after_any & ~before_any
+    fraction = owner = None
+    if plan is not None:
+        to_lesion &= plan.owner == 0  # rims are blended from `fraction` instead
+        fraction, owner = plan.fractions[step - 1], plan.owner
+    return EvolutionStep(out, to_lesion, before_any & ~after_any, changes, sources, fraction,
+                         owner)
 
 
 def evolve_sequence(baseline: np.ndarray, allowed: np.ndarray, spacing: tuple[float, ...],
@@ -273,11 +384,15 @@ def evolve_sequence(baseline: np.ndarray, allowed: np.ndarray, spacing: tuple[fl
     cfg = cfg or EvolutionConfig()
     labels = components(baseline > 0) if baseline.dtype == bool else baseline.astype(np.int32)
     kinds = assign_kinds(labels, spacing, cfg, rng)
-    rates = {lid: float(rng.uniform(*(cfg.grow_mm if k == "grow" else cfg.shrink_mm)))
-             for lid, k in kinds.items() if k in ("grow", "shrink")}
+    pv = cfg.growth == "pv"
+    rates = {lid: float(rng.uniform(*(
+        (cfg.grow_pct if pv else cfg.grow_mm) if k == "grow" else cfg.shrink_mm)))
+        for lid, k in kinds.items() if k in ("grow", "shrink")}
+    plan = plan_pv_growth(labels, allowed, spacing, kinds, rates, n_steps, cfg) if pv else None
     steps = []
     for s in range(1, n_steps + 1):
-        step = evolve_step(labels, allowed, spacing, kinds, rates, s, cfg, rng, shape_source)
+        step = evolve_step(labels, allowed, spacing, kinds, rates, s, cfg, rng, shape_source,
+                           plan)
         steps.append(step)
         labels = step.labels
     return steps

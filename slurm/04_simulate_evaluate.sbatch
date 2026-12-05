@@ -16,6 +16,7 @@
 #   SKIP_INPAINT=1   skip evaluate_inpainting.py (~3 h), e.g. when it already ran for this CKPT
 #   GROW_MM="lo hi"  growth rate range in mm per step (default: simulate_followup.py's)
 #   TAG      name of the output folders (default: checkpoint file name)
+#   SIM_ARGS extra arguments for simulate_followup.py, e.g. "--growth pv --grow-pct 2 20"
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 require_gpu
 set -eo pipefail   # a failed stage stops the job instead of running the next one on nothing
@@ -35,7 +36,7 @@ fi
 # shellcheck disable=SC2086  # RENDER is a list of words
 uv run --extra dl python -I scripts/simulate_followup.py --cache "$CACHE" --pairs test \
   --limit "$LIMIT" --steps 3 --render $RENDER "${GROW[@]}" --checkpoint "$CKPT" \
-  --out "$SIM/$TAG"
+  ${SIM_ARGS:-} --out "$SIM/$TAG"
 
 uv run python -I scripts/evaluate_followup.py --sim "$SIM/$TAG" --cache "$CACHE" \
   --out "$RESULTS/followup_$TAG"
