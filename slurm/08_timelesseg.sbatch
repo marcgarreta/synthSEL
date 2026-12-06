@@ -12,7 +12,7 @@
 # Needs TimeLesSeg installed once on the login node (see slurm/README.md):
 #   $LUSTRE/tools/TimeLesSeg (repository + weights) and $LUSTRE/tools/tls-venv (Python, torch)
 # Options: SIM_TAGS (folders under $SIM), RENDER (default "heuristic diffusion"),
-#          REAL=0 to skip the real pairs, CONTRASTS (default "flair").
+#          REAL=0 to skip the real pairs, CONTRASTS (default "flair"; e.g. "flair,t1").
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 set -eo pipefail
 TLS_REPO="${TLS_REPO:-$LUSTRE/tools/TimeLesSeg}"
@@ -25,8 +25,7 @@ nvidia-smi --query-gpu=name,memory.total --format=csv
 "$TLS_PY" -c "import torch; assert torch.cuda.is_available(); print('torch', torch.__version__)"
 
 for TAG in $SIM_TAGS; do
-  # shellcheck disable=SC2086
-  "$TLS_PY" -I scripts/run_timelesseg.py --tls "$TLS_REPO" --contrasts $CONTRASTS \
+  "$TLS_PY" -I scripts/run_timelesseg.py --tls "$TLS_REPO" --contrasts "$CONTRASTS" \
     synthetic --sim "$SIM/$TAG" --render $RENDER --out "$OUT/$TAG"
   uv run python -I scripts/evaluate_timelesseg.py synthetic --sim "$SIM/$TAG" \
     --pred "$OUT/$TAG" --out "$RESULTS/timelesseg_$TAG"
@@ -34,8 +33,7 @@ done
 
 if [[ "${REAL:-1}" == 1 ]]; then
   PAIRS=$(uv run python -c "import json; print(','.join(json.load(open('$CACHE/splits.json'))['test']))")
-  # shellcheck disable=SC2086
-  "$TLS_PY" -I scripts/run_timelesseg.py --tls "$TLS_REPO" --contrasts $CONTRASTS \
+  "$TLS_PY" -I scripts/run_timelesseg.py --tls "$TLS_REPO" --contrasts "$CONTRASTS" \
     real --raw "$DATA_ROOT" --pairs "$PAIRS" --out "$OUT/real"
   uv run python -I scripts/evaluate_timelesseg.py real --raw "$DATA_ROOT" --pairs "$PAIRS" \
     --pred "$OUT/real" --out "$RESULTS/timelesseg_real"
