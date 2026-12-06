@@ -54,6 +54,29 @@ Monitor: `squeue -u $USER`, `tail -f logs/synthsel-train-*.out`,
 
 Interactive debugging: `salloc -p short --gres=gpu:a100:1 -c 32 --mem=120G -t 02:00:00` (FT3 requires 32 CPUs per GPU).
 
+## External check: TimeLesSeg on the synthetic follow-ups
+
+TimeLesSeg (Caselles-Ballester et al., 2026; code GPL-3.0, weights CC BY-SA 4.0 on Zenodo
+20310951) segments each time point with the previous prediction as prior. Its own environment,
+once, on the login node:
+
+```bash
+cd $LUSTRE/tools && git clone https://github.com/NeuroADaS-Lab/TimeLesSeg.git
+uv venv --python 3.12 tls-venv && VIRTUAL_ENV=$PWD/tls-venv uv pip install torch -e TimeLesSeg
+cd TimeLesSeg && ../tls-venv/bin/python -c "from timelesseg import trained_models as m; \
+  from timelesseg.download_weights import download_parameters as d; \
+  d(m.ZENODO_DOWNLOAD_URL, target_folder=m.MODELS_FOLDER)"
+```
+
+Then (FLAIR only by default; t0 cross-sectional, t1-t3 longitudinal; real test pairs as reference):
+
+```bash
+SIM_TAGS="final120k_pv final120k_grow05" sbatch slurm/08_timelesseg.sbatch
+```
+
+Results: `results/timelesseg_<tag>/` (per-lesion change against `changes.json`) and
+`results/timelesseg_real/`.
+
 ## Outputs
 
 | Path | Content |
