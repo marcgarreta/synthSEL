@@ -48,9 +48,10 @@ def main_cli() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tls", type=Path, required=True, help="TimeLesSeg repository (entrypoint.py)")
     ap.add_argument("--device", default="cuda")
-    ap.add_argument("--contrasts", nargs="+", default=["flair"], choices=["flair", "t1"])
-    ap.add_argument("--weights", nargs="+", type=float, default=[0.75, 0.25],
-                    help="per-contrast weights when both FLAIR and T1 are used")
+    ap.add_argument("--contrasts", default="flair",
+                    help="comma-separated, from flair,t1 (e.g. flair,t1)")
+    ap.add_argument("--weights", default="0.75,0.25",
+                    help="comma-separated per-contrast weights when several contrasts are used")
     sub = ap.add_subparsers(dest="source", required=True)
     s = sub.add_parser("synthetic")
     s.add_argument("--sim", type=Path, required=True)
@@ -62,6 +63,10 @@ def main_cli() -> None:
     r.add_argument("--pairs", required=True, help="comma-separated pair names")
     r.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
+    args.contrasts = args.contrasts.split(",")
+    args.weights = [float(w) for w in args.weights.split(",")]
+    if not set(args.contrasts) <= {"flair", "t1"}:
+        ap.error("--contrasts: choose from flair, t1")
 
     sys.path.insert(0, str(args.tls.resolve()))
     from entrypoint import main  # TimeLesSeg's CLI as a function: main(argv) -> output path
