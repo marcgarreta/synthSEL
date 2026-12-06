@@ -17,6 +17,7 @@ Output: <out>/<pair>/t0/..., <out>/<pair>/<renderer>/t<k>/... (synthetic) or
 """
 
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -68,7 +69,14 @@ def main_cli() -> None:
     if not set(args.contrasts) <= {"flair", "t1"}:
         ap.error("--contrasts: choose from flair, t1")
 
-    sys.path.insert(0, str(args.tls.resolve()))
+    # TimeLesSeg reads config.yaml and its weights relative to the working directory, so run
+    # from its repository with every other path made absolute first.
+    for name in ("sim", "raw", "out"):
+        if getattr(args, name, None) is not None:
+            setattr(args, name, getattr(args, name).resolve())
+    tls = args.tls.resolve()
+    os.chdir(tls)
+    sys.path.insert(0, str(tls))
     from entrypoint import main  # TimeLesSeg's CLI as a function: main(argv) -> output path
 
     t_start = time.time()
