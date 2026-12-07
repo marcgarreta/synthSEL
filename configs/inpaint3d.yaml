@@ -6,6 +6,7 @@ data:
   splits: data/interim/imaginem_cache/splits.json
   patch: 96                            # voxels per side (about 85-90 mm); divisible by 8
   kind_p: {lesion: 0.4, rim: 0.35, healthy: 0.25}
+  augment: false                       # scanner_augment on training patches (validation: never)
 
 model:                  # MONAI DiffusionModelUNet (spatial_dims=3)
   contrasts: 2          # FLAIR, T1

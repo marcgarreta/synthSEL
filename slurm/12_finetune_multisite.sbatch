@@ -1,0 +1,39 @@
+#!/bin/bash
+#SBATCH -J synthsel-finetune
+#SBATCH --qos=medium
+#SBATCH --gres=gpu:a100:1
+#SBATCH -c 32
+#SBATCH --mem=120G
+#SBATCH -t 1-00:00:00
+#SBATCH -o logs/%x-%j.out
+# Multi-site experiment, step 2 (GPU): continue the 120k-step model for EXTRA more steps, on
+#   ARM=control   ImaginEM only (same data as before: isolates the effect of extra steps)
+#   ARM=multisite ImaginEM + MSLesSeg train (combined cache from 11_prepare_multisite)
+#   ARM=augment   ImaginEM only, with simulated scanner variation (data.augment=true:
+#                 contrast, bias field, thick slices, blur, noise; diffusion.patches)
+# Both start from the same checkpoint, optimiser state and learning-rate schedule (the run
+# resumes at step 120000 with train.steps = 120000 + EXTRA), so only the data differ.
+#   ARM=control sbatch slurm/12_finetune_multisite.sbatch
+#   ARM=multisite sbatch slurm/12_finetune_multisite.sbatch
+source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
+require_gpu
+set -eo pipefail
+ARM="${ARM:?set ARM=control, multisite or augment}"
+EXTRA="${EXTRA:-40000}"
+START="${START:-$RUNS/inpaint3d/step_120000.pt}"
+case "$ARM" in
+  control) DATA="$CACHE" ;;
+  multisite) DATA="$LUSTRE/combined_cache" ;;
+  augment) DATA="$CACHE"; AUG=true ;;
+  *) echo "unknown ARM $ARM"; exit 1 ;;
+esac
+OUT="$RUNS/inpaint3d_ft_$ARM"
+mkdir -p "$OUT"
+[[ -f "$OUT/last.pt" ]] || cp "$START" "$OUT/last.pt"   # resume point (step 120000)
+MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
+if [ "$MEM" -gt 60000 ]; then BATCH=4; ACCUM=1; else BATCH=2; ACCUM=2; fi
+echo "arm $ARM | data $DATA | from $START | +$EXTRA steps | batch $BATCH x accum $ACCUM"
+uv run --extra dl python -I scripts/train_inpainting.py --config configs/inpaint3d.yaml --set \
+  data.cache="$DATA" data.splits="$DATA/splits.json" train.out="$OUT" \
+  train.batch=$BATCH train.accum=$ACCUM train.steps=$((120000 + EXTRA)) train.workers=30 \
+  data.augment="${AUG:-false}"

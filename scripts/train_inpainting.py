@@ -39,10 +39,10 @@ def load_config(path: Path, overrides: list[str]) -> dict:
     return cfg
 
 
-def loader(cfg: dict, pairs: list[str], n: int, seed: int) -> DataLoader:
+def loader(cfg: dict, pairs: list[str], n: int, seed: int, augment: bool = False) -> DataLoader:
     d, t = cfg["data"], cfg["train"]
     ds = InpaintPatches(d["cache"], pairs, size=d["patch"], samples_per_epoch=n,
-                        kind_p=d.get("kind_p"), seed=seed)
+                        kind_p=d.get("kind_p"), seed=seed, augment=augment)
     return DataLoader(ds, batch_size=t["batch"], num_workers=t["workers"], pin_memory=True,
                       persistent_workers=t["workers"] > 0, drop_last=True)
 
@@ -120,7 +120,7 @@ def main() -> None:
 
     accum = int(t.get("accum", 1))  # gradient accumulation: effective batch = batch * accum
     train = loader(cfg, splits["train"], (t["steps"] - step) * t["batch"] * accum,
-                   seed=t["seed"] + step)
+                   seed=t["seed"] + step, augment=bool(d.get("augment", False)))
     it = iter(train)
     model.train()
     running, tick = [], time.time()

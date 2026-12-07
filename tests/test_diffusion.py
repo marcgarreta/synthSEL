@@ -77,3 +77,21 @@ def test_inpaint_regions_only_touches_region(tiny):
     out = inpaint_regions(tiny, img, region, region, size=16, steps=3, device="cpu")
     assert np.array_equal(out[:, ~region], img[:, ~region])
     assert not np.allclose(out[:, region], img[:, region])
+
+
+def test_scanner_augment_keeps_brain_and_can_simulate_thick_slices():
+    from synthsel.diffusion.patches import scanner_augment
+
+    rng = np.random.default_rng(0)
+    img = np.zeros((2, 32, 32, 32), np.float32)
+    img[:, 4:28, 4:28, 4:28] = rng.normal(size=(2, 24, 24, 24))
+    assert scanner_augment(img, rng, p=0.0) is img  # off: unchanged
+    out = scanner_augment(img, np.random.default_rng(1), p=1.0)
+    assert out.shape == img.shape and np.isfinite(out).all()
+    assert (out[:, img[0] == 0] == 0).all()  # nothing painted outside the brain
+    # thick slices only: one axis becomes much smoother than the other two
+    thick = scanner_augment(img, np.random.default_rng(2), p=1.0, max_gamma=0.0, max_bias=0.0,
+                            thick_p=1.0, blur_p=0.0, noise_p=0.0)
+    inner = (slice(None), slice(8, 24), slice(8, 24), slice(8, 24))
+    steps = [np.abs(np.diff(thick[inner], axis=a + 1)).mean() for a in range(3)]
+    assert min(steps) < 0.5 * sorted(steps)[1]

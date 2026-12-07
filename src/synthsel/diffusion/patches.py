@@ -44,13 +44,73 @@ def crop(array: np.ndarray, centre: np.ndarray, size: int, fill: float = 0.0) ->
     return out
 
 
+def _resize_axis(x: np.ndarray, axis: int, n: int) -> np.ndarray:
+    """Linear resampling of `x` to length `n` along `axis` (end points kept)."""
+    m = x.shape[axis]
+    pos = np.linspace(0, m - 1, n)
+    i0 = np.clip(np.floor(pos).astype(int), 0, m - 1)
+    i1 = np.clip(i0 + 1, 0, m - 1)
+    w = (pos - i0).reshape([-1 if a == axis else 1 for a in range(x.ndim)])
+    return np.take(x, i0, axis=axis) * (1 - w) + np.take(x, i1, axis=axis) * w
+
+
+def scanner_augment(image: np.ndarray, rng: np.random.Generator, p: float = 0.8,
+                    max_gamma: float = 0.3, max_bias: float = 0.15, thick_p: float = 0.3,
+                    thick: tuple[float, float] = (2.0, 3.5), blur_p: float = 0.2,
+                    max_blur: float = 0.8, noise_p: float = 0.3, max_noise: float = 0.1
+                    ) -> np.ndarray:
+    """Simulate another scanner on a patch (C, X, Y, Z): one random transform per contrast,
+    applied to the whole patch, so context and region to repaint change together and the
+    model learns to paint tissue that matches its surroundings rather than ImaginEM's look.
+
+    Per contrast, inside the brain (voxels outside stay 0): gamma exp(U(-max_gamma, max_gamma))
+    on the intensities mapped to [0, 1] by the patch's own min and max, a smooth multiplicative
+    bias field, then mapped back; with probability `thick_p`, thick slices along a random axis
+    (Gaussian blur with FWHM = k voxels, k in `thick`, downsampled by k and linearly
+    upsampled); with probability `blur_p`, a slight isotropic blur; with probability `noise_p`,
+    Gaussian noise. With probability 1 - `p` the patch is returned unchanged.
+    """
+    from scipy.ndimage import gaussian_filter, gaussian_filter1d, zoom
+
+    if rng.uniform() >= p:
+        return image
+    out = image.astype(np.float32, copy=True)
+    brain = image[0] != 0
+    if not brain.any():
+        return image
+    for c in range(out.shape[0]):
+        x = out[c]
+        v = x[brain]
+        lo, hi = float(v.min()), float(v.max())
+        if hi - lo > 1e-6:
+            gamma = np.exp(rng.uniform(-max_gamma, max_gamma))
+            u = np.clip((x - lo) / (hi - lo), 0.0, 1.0) ** gamma
+            coarse = rng.normal(0.0, rng.uniform(0.0, max_bias), (4, 4, 4))
+            field = zoom(coarse, [s / 4 for s in x.shape], order=1)[: x.shape[0], : x.shape[1],
+                                                                    : x.shape[2]]
+            x = lo + u * np.exp(field) * (hi - lo)
+        if rng.uniform() < thick_p:
+            axis = int(rng.integers(3))
+            k = rng.uniform(*thick)
+            x = gaussian_filter1d(x, k / 2.355, axis=axis)
+            n = x.shape[axis]
+            x = _resize_axis(_resize_axis(x, axis, max(2, round(n / k))), axis, n)
+        if rng.uniform() < blur_p:
+            x = gaussian_filter(x, rng.uniform(0.0, max_blur))
+        if rng.uniform() < noise_p:
+            x = x + rng.normal(0.0, rng.uniform(0.0, max_noise), x.shape)
+        out[c] = np.where(brain, x, 0.0)
+    return out
+
+
 class InpaintPatches(Dataset):
     """Random training patches; `len` is nominal (`samples_per_epoch`), sampling is random."""
 
     def __init__(self, cache: str, pairs: list[str], size: int = 96,
                  samples_per_epoch: int = 10_000, kind_p: dict[str, float] | None = None,
-                 min_lesion_voxels: int = 8, seed: int = 0):
+                 min_lesion_voxels: int = 8, seed: int = 0, augment: bool = False):
         self.cache, self.pairs, self.size = cache, list(pairs), size
+        self.augment = augment  # scanner_augment on every patch (training only)
         self.n = samples_per_epoch
         kp = kind_p or KIND_P
         self.kinds, self.kind_p = list(kp), np.asarray(list(kp.values())) / sum(kp.values())
@@ -93,6 +153,8 @@ class InpaintPatches(Dataset):
         ch = TIMEPOINTS[tp]
         image = crop(np.asarray(pair.image[list(ch)], np.float32), pc, self.size)
         seg = crop(np.asarray(pair.seg), pc, self.size)
+        if self.augment:
+            image = scanner_augment(image, rng)
         lesions = (seg == 1) if tp == "baseline" else (seg > 0)
         brain = image[0] != 0
         local = centre - (pc - self.size // 2)  # the centre voxel inside the patch
