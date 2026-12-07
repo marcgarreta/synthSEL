@@ -48,6 +48,21 @@ def test_sample_keeps_outside_region(tiny):
     assert torch.isfinite(y).all()
 
 
+def test_resampling_keeps_outside_and_calls_net_more(tiny):
+    x = torch.randn(1, 2, 16, 16, 16)
+    r = torch.zeros(1, 1, 16, 16, 16)
+    r[:, :, 4:8, 4:8, 4:8] = 1
+    calls = []
+    hook = tiny.net.register_forward_hook(lambda *a: calls.append(1))
+    y1 = tiny.sample(x, r, r, steps=5, generator=torch.Generator().manual_seed(0))
+    n1 = len(calls)
+    y2 = tiny.sample(x, r, r, steps=5, resample=2, generator=torch.Generator().manual_seed(0))
+    hook.remove()
+    assert n1 == 5 and len(calls) - n1 == 9  # every step twice except the last
+    assert torch.equal(y2[r.expand_as(y2) == 0], x[r.expand_as(x) == 0])
+    assert torch.isfinite(y2).all() and not torch.equal(y1, y2)
+
+
 def test_crop_pads_at_edges():
     a = np.arange(5 * 5 * 5).reshape(5, 5, 5)
     c = crop(a, np.array([0, 0, 0]), 4)

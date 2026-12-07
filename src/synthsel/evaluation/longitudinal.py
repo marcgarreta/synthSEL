@@ -196,3 +196,38 @@ def region_metrics(real: np.ndarray, pred: np.ndarray, region: np.ndarray) -> di
         out[f"psnr_c{c}"] = float(10 * np.log10(rng**2 / max(mse, 1e-12)))
         out[f"ssim_c{c}"] = float(ssim3d(r, p, rng)[region].mean())
     return out
+
+
+def axis_steps(img: np.ndarray, region: np.ndarray) -> dict[str, float]:
+    """Mean absolute intensity step between neighbouring voxels along each axis (0, 1, 2).
+
+    `in_a`: both voxels inside `region` (texture coherence along axis a); `bd_a`: one inside and
+    one outside (the seam at the border of the region). A model that paints slice by slice along
+    axis a leaves larger steps along a than real tissue has.
+    """
+    out = {}
+    for a in range(3):
+        d = np.abs(np.diff(img.astype(np.float64), axis=a))
+        r0 = np.take(region, range(region.shape[a] - 1), axis=a)
+        r1 = np.take(region, range(1, region.shape[a]), axis=a)
+        both, border = r0 & r1, r0 ^ r1
+        out[f"in_{a}"] = float(d[both].mean()) if both.any() else float("nan")
+        out[f"bd_{a}"] = float(d[border].mean()) if border.any() else float("nan")
+    return out
+
+
+def coherence_metrics(real: np.ndarray, pred: np.ndarray, region: np.ndarray
+                      ) -> dict[str, float]:
+    """`axis_steps` of the prediction and of the real image in the same region, per channel.
+
+    Keys `<stat>_c<c>` for the prediction and `real_<stat>_c<c>` for the real image, so the
+    ratio prediction / real tells, per axis, whether the repainted tissue is as smooth inside
+    and across its border as real tissue.
+    """
+    out = {}
+    for c in range(real.shape[0]):
+        for k, v in axis_steps(pred[c], region).items():
+            out[f"{k}_c{c}"] = v
+        for k, v in axis_steps(real[c], region).items():
+            out[f"real_{k}_c{c}"] = v
+    return out

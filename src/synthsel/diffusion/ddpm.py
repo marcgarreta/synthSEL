@@ -92,29 +92,41 @@ class InpaintDiffusion(nn.Module):
     @torch.no_grad()
     def sample(self, image: torch.Tensor, region: torch.Tensor, lesion: torch.Tensor,
                available: torch.Tensor | None = None, steps: int = 100, eta: float = 0.0,
-               compose_every_step: bool = True,
+               compose_every_step: bool = True, resample: int = 1,
                generator: torch.Generator | None = None) -> torch.Tensor:
         """Inpaint R in `image` (B, C, ...). Voxels outside R are returned unchanged.
 
         `available` (B, C) marks the contrasts given as input (default: all). Missing contrasts
         are still generated inside R, but without that contrast as context.
+
+        `resample` > 1 adds RePaint resampling (Lugmayr et al., 2022), as used by MSRepaint: after
+        each step and composition, the sample is noised back to the current level and the step
+        is repeated, `resample` times in all, so the generated region can adapt to the composed
+        context. 1 (default) is plain composition; sampling time grows `resample`-fold.
         """
         b = image.shape[0]
         if available is None:
             available = torch.ones(b, self.C, device=image.device)
         sched = DDIMScheduler(num_train_timesteps=self.T, **SCHEDULE)
         sched.set_timesteps(steps, device=image.device)
+        acp = sched.alphas_cumprod.to(image.device)
         cond = self.condition(image, region, lesion, available)
         x = torch.randn(image.shape, device=image.device, generator=generator)
         ts = list(sched.timesteps)
         for i, t in enumerate(ts):
             tb = torch.full((b,), int(t), device=image.device, dtype=torch.long)
-            v = self.net(torch.cat([x, cond], 1), tb)
-            x, _ = sched.step(v, int(t), x, eta=eta, generator=generator)
-            if compose_every_step and i < len(ts) - 1:  # known context at the next noise level
-                tn = torch.full((b,), int(ts[i + 1]), device=image.device, dtype=torch.long)
-                noise = torch.randn(image.shape, device=image.device, generator=generator)
-                x = region * x + (1 - region) * sched.add_noise(image, noise, tn)
+            last = i == len(ts) - 1
+            for u in range(1 if last else max(1, resample)):
+                if u > 0:  # back from the next noise level to t: q(x_t | x_next)
+                    ratio = acp[int(t)] / acp[int(ts[i + 1])]
+                    noise = torch.randn(image.shape, device=image.device, generator=generator)
+                    x = ratio.sqrt() * x + (1 - ratio).sqrt() * noise
+                v = self.net(torch.cat([x, cond], 1), tb)
+                x, _ = sched.step(v, int(t), x, eta=eta, generator=generator)
+                if compose_every_step and not last:  # known context at the next noise level
+                    tn = torch.full((b,), int(ts[i + 1]), device=image.device, dtype=torch.long)
+                    noise = torch.randn(image.shape, device=image.device, generator=generator)
+                    x = region * x + (1 - region) * sched.add_noise(image, noise, tn)
         return region * x + (1 - region) * image
 
 

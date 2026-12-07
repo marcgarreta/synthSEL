@@ -23,7 +23,7 @@ import torch
 from synthsel.diffusion.inpaint import load_model
 from synthsel.diffusion.patches import InpaintPatches
 from synthsel.dynamics.render import ring
-from synthsel.evaluation.longitudinal import region_metrics
+from synthsel.evaluation.longitudinal import coherence_metrics, region_metrics
 
 
 def naive_fill(image: np.ndarray, region: np.ndarray, lesion: np.ndarray, brain: np.ndarray
@@ -55,6 +55,8 @@ def main() -> None:
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--flair-only", action="store_true",
                     help="hide T1 at inference (contrast dropout mode)")
+    ap.add_argument("--resample", type=int, default=1,
+                    help="RePaint resampling: repeat each sampling step this many times (1 = off)")
     ap.add_argument("--out", type=Path, default=Path("results/inpainting"))
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -74,7 +76,8 @@ def main() -> None:
             av = torch.ones(x.shape[0], x.shape[1], device=device)
             if args.flair_only:
                 av[:, 1] = 0
-            y = model.sample(x, r, les, av, steps=args.ddim_steps, generator=gen).cpu().numpy()
+            y = model.sample(x, r, les, av, steps=args.ddim_steps, resample=args.resample,
+                             generator=gen).cpu().numpy()
             for i in range(x.shape[0]):
                 real = b["image"][i].numpy()
                 reg = b["region"][i, 0].numpy().astype(bool)
@@ -82,9 +85,11 @@ def main() -> None:
                 br = b["brain"][i, 0].numpy().astype(bool)
                 naive = naive_fill(real * ~reg, reg, lm, br)
                 rows.append({"kind": kind, "method": "diffusion", "voxels": int(reg.sum()),
-                             **region_metrics(real, y[i], reg)})
+                             **region_metrics(real, y[i], reg),
+                             **coherence_metrics(real, y[i], reg)})
                 rows.append({"kind": kind, "method": "naive", "voxels": int(reg.sum()),
-                             **region_metrics(real, naive, reg)})
+                             **region_metrics(real, naive, reg),
+                             **coherence_metrics(real, naive, reg)})
                 if len(examples) < 24 and i == 0:
                     examples.append((kind, real, y[i], naive, reg, lm))
         print(f"{kind}: done", flush=True)
@@ -97,7 +102,7 @@ def main() -> None:
     for kind in ("lesion", "rim", "healthy"):
         for method in ("diffusion", "naive"):
             rr = [r for r in rows if r["kind"] == kind and r["method"] == method]
-            keys = [k for k in rr[0] if k not in ("kind", "method", "voxels")]
+            keys = [k for k in rr[0] if k.startswith(("mae", "psnr", "ssim"))]
             summary[f"{kind}/{method}"] = {k: {"median": float(np.median([r[k] for r in rr])),
                                                "iqr": [float(np.percentile([r[k] for r in rr], q))
                                                        for q in (25, 75)]} for k in keys}
