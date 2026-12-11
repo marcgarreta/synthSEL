@@ -8,6 +8,11 @@
 
 Resumes automatically from <out>/last.pt, so the job can be resubmitted after a walltime limit
 or a preemption. Writes <out>/{last.pt, step_XXXXXX.pt, log.csv, config.yaml}.
+
+Several GPUs (DistributedDataParallel): launch with torchrun; `train.batch` is per GPU, so the
+effective batch is batch x accum x GPUs. Checkpoints are the same as with one GPU.
+
+    uv run --extra dl torchrun --standalone --nproc-per-node 4 scripts/train_inpainting.py ...
 """
 
 import argparse
@@ -15,12 +20,16 @@ import copy
 import csv
 import json
 import math
+import os
+import resource
 import time
 from pathlib import Path
 
 import numpy as np
 import torch
+import torch.distributed as dist
 import yaml
+from torch.nn.parallel import DistributedDataParallel
 from torch.utils.data import DataLoader
 
 from synthsel.diffusion.ddpm import build_from_config, ema_update
@@ -39,12 +48,31 @@ def load_config(path: Path, overrides: list[str]) -> dict:
     return cfg
 
 
-def loader(cfg: dict, pairs: list[str], n: int, seed: int, augment: bool = False) -> DataLoader:
+def loader(cfg: dict, pairs: list[str], n: int, seed: int, augment: bool = False,
+           train: bool = True) -> DataLoader:
+    """Training patches; `train=False` (validation) keeps the original three kinds and every
+    source equally likely, so the validation loss stays comparable between configs."""
     d, t = cfg["data"], cfg["train"]
+    extra = ({"source_p": d.get("source_p"), "transplant": d.get("transplant")} if train else {})
     ds = InpaintPatches(d["cache"], pairs, size=d["patch"], samples_per_epoch=n,
-                        kind_p=d.get("kind_p"), seed=seed, augment=augment)
+                        kind_p=d.get("kind_p") if train else None, seed=seed, augment=augment,
+                        **extra)
     return DataLoader(ds, batch_size=t["batch"], num_workers=t["workers"], pin_memory=True,
                       persistent_workers=t["workers"] > 0, drop_last=True)
+
+
+def raise_file_limit() -> None:
+    """Every worker memory-maps two files per scan it opens; with several datasets that can
+    exceed the default soft limit of open files (1024)."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard == resource.RLIM_INFINITY or hard > soft:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (hard if hard != resource.RLIM_INFINITY
+                                                    else max(soft, 65536), hard))
+
+
+def unwrapped(state: dict) -> dict:
+    """State dict of the model with the DDP wrapper removed from the key names."""
+    return {k.replace("net.module.", "net.", 1): v for k, v in state.items()}
 
 
 def main() -> None:
@@ -54,24 +82,42 @@ def main() -> None:
     args = ap.parse_args()
     cfg = load_config(args.config, args.set)
     d, m, t = cfg["data"], cfg["model"], cfg["train"]
+    raise_file_limit()
+
+    world = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("RANK", "0"))
+    if world > 1:
+        local = int(os.environ["LOCAL_RANK"])
+        torch.cuda.set_device(local)
+        dist.init_process_group("nccl")
+        device = f"cuda:{local}"
+    else:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    main_rank = rank == 0
+    dev_type = "cuda" if device.startswith("cuda") else "cpu"
+
     out = Path(t["out"])
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "config.yaml").write_text(yaml.safe_dump(cfg))
+    if main_rank:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "config.yaml").write_text(yaml.safe_dump({**cfg, "world_size": world}))
 
     torch.manual_seed(t["seed"])
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    if device == "cuda":
+    if dev_type == "cuda":
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
         torch.backends.cudnn.benchmark = True
-        print(torch.cuda.get_device_name(0),
-              f"{torch.cuda.get_device_properties(0).total_memory / 2**30:.0f} GiB", flush=True)
+        if main_rank:
+            print(torch.cuda.get_device_name(0),
+                  f"{torch.cuda.get_device_properties(0).total_memory / 2**30:.0f} GiB",
+                  f"x {world}", flush=True)
 
     splits = json.loads(Path(d["splits"]).read_text())
     model = build_from_config(m).to(device)
     ema = copy.deepcopy(model).eval().requires_grad_(False)
     opt = torch.optim.AdamW(model.parameters(), lr=t["lr"], weight_decay=0.0)
-    print(f"parameters: {sum(p.numel() for p in model.parameters()) / 1e6:.1f} M", flush=True)
+    if main_rank:
+        print(f"parameters: {sum(p.numel() for p in model.parameters()) / 1e6:.1f} M",
+              flush=True)
 
     step = 0
     last = out / "last.pt"
@@ -81,11 +127,16 @@ def main() -> None:
         ema.load_state_dict(ck["ema"])
         opt.load_state_dict(ck["opt"])
         step = ck["step"]
-        print(f"resumed from step {step}", flush=True)
+        if main_rank:
+            print(f"resumed from step {step}", flush=True)
+    if world > 1:  # gradients are averaged over GPUs inside model.net's backward
+        model.net = DistributedDataParallel(model.net, device_ids=[int(device.split(":")[1])])
 
     def save(path: Path) -> None:
-        ck = {"model": model.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(),
-              "step": step, "config": {**m, "patch": d["patch"]}}
+        if not main_rank:
+            return
+        ck = {"model": unwrapped(model.state_dict()), "ema": ema.state_dict(),
+              "opt": opt.state_dict(), "step": step, "config": {**m, "patch": d["patch"]}}
         tmp = path.with_suffix(".tmp")
         torch.save(ck, tmp)
         tmp.replace(path)  # atomic: a killed job never leaves a corrupt checkpoint
@@ -99,28 +150,32 @@ def main() -> None:
     @torch.no_grad()
     def validate() -> float:
         model.eval()
-        vl = loader(cfg, splits["val"], t["val_batches"] * t["batch"], seed=12345)
+        vl = loader(cfg, splits["val"], t["val_batches"] * t["batch"], seed=12345, train=False)
         losses = []
         g = torch.random.get_rng_state()
         torch.manual_seed(0)  # same timesteps/noise every validation
         for b in vl:
             b = {k: v.to(device) for k, v in b.items()}
-            with torch.autocast(device, torch.bfloat16, enabled=t["bf16"] and device == "cuda"):
-                losses.append(float(ema.loss(b["image"], b["region"], b["lesion"], b["brain"])))
+            with torch.autocast(dev_type, torch.bfloat16,
+                                enabled=t["bf16"] and dev_type == "cuda"):
+                losses.append(float(ema.loss(b["image"], b["region"], b["lesion"], b["brain"],
+                                             present=b["present"])))
         torch.random.set_rng_state(g)
         model.train()
         return float(np.mean(losses))
 
     log_path = out / "log.csv"
     new_log = not log_path.exists()
-    logf = open(log_path, "a", newline="")
+    logf = open(log_path if main_rank else os.devnull, "a", newline="")
     log = csv.writer(logf)
-    if new_log:
+    if new_log and main_rank:
         log.writerow(["step", "loss", "val_loss", "lr", "sec_per_step"])
 
-    accum = int(t.get("accum", 1))  # gradient accumulation: effective batch = batch * accum
+    accum = int(t.get("accum", 1))  # effective batch = batch * accum * GPUs
+    # each GPU draws its own patches (different seed per rank and per resume)
     train = loader(cfg, splits["train"], (t["steps"] - step) * t["batch"] * accum,
-                   seed=t["seed"] + step, augment=bool(d.get("augment", False)))
+                   seed=t["seed"] + step + 1_000_003 * rank,
+                   augment=bool(d.get("augment", False)))
     it = iter(train)
     model.train()
     running, tick = [], time.time()
@@ -135,9 +190,10 @@ def main() -> None:
             except StopIteration:
                 break
             b = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
-            with torch.autocast(device, torch.bfloat16,
-                                enabled=t["bf16"] and device == "cuda"):
-                loss = model.loss(b["image"], b["region"], b["lesion"], b["brain"]) / accum
+            with torch.autocast(dev_type, torch.bfloat16,
+                                enabled=t["bf16"] and dev_type == "cuda"):
+                loss = model.loss(b["image"], b["region"], b["lesion"], b["brain"],
+                                  present=b["present"]) / accum
             loss.backward()
             total += loss.item()
         torch.nn.utils.clip_grad_norm_(model.parameters(), t["grad_clip"])
@@ -145,16 +201,18 @@ def main() -> None:
         ema_update(ema, model, t["ema"] if step > t["warmup"] else 0.0)
         step += 1
         running.append(total)
-        if step % t["log_every"] == 0:
+        if step % t["log_every"] == 0 and main_rank:
             sps = (time.time() - tick) / t["log_every"]
             val = validate() if step % t["val_every"] == 0 else ""
             log.writerow([step, f"{np.mean(running):.5f}", val, f"{lr_at(step):.2e}",
                           f"{sps:.3f}"])
             logf.flush()
             mem = (f" {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB"
-                   if device == "cuda" else "")
+                   if dev_type == "cuda" else "")
             print(f"step {step} loss {np.mean(running):.4f} val {val} {sps:.2f}s/step{mem}",
                   flush=True)
+            running, tick = [], time.time()
+        elif step % t["log_every"] == 0:  # other GPUs: only keep the window short
             running, tick = [], time.time()
         if step % t["ckpt_every"] == 0 or step == t["steps"]:
             save(last)
@@ -162,7 +220,11 @@ def main() -> None:
                 save(out / f"step_{step:06d}.pt")
     save(last)
     logf.close()
-    print("done", flush=True)
+    if world > 1:
+        dist.barrier()
+        dist.destroy_process_group()
+    if main_rank:
+        print("done", flush=True)
 
 
 if __name__ == "__main__":

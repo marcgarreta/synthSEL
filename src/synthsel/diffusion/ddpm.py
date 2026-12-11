@@ -41,11 +41,21 @@ class InpaintDiffusion(nn.Module):
     """Wraps a denoiser `net(x, t)` whose input is [x_t, conditioning] (channels)."""
 
     def __init__(self, net: nn.Module, contrasts: int, timesteps: int = 1000,
-                 outside_weight: float = 0.1, p_drop: float = 0.3):
+                 outside_weight: float = 0.1, p_drop: float = 0.3, min_snr: float | None = None):
         super().__init__()
         self.net, self.C, self.T = net, contrasts, timesteps
         self.outside_weight, self.p_drop = outside_weight, p_drop
+        self.min_snr = min_snr  # gamma of Min-SNR weighting (Hang et al., 2023); None = off
         self.scheduler = DDPMScheduler(num_train_timesteps=timesteps, **SCHEDULE)
+
+    def timestep_weight(self, t: torch.Tensor) -> torch.Tensor:
+        """Per-sample loss weight. Min-SNR-gamma for v-prediction: min(SNR, gamma) / (SNR + 1),
+        which stops the many easy low-noise timesteps from dominating the gradient; 1 if off."""
+        if not self.min_snr:
+            return torch.ones(t.shape, device=t.device)
+        acp = self.scheduler.alphas_cumprod.to(t.device)[t]
+        snr = acp / (1 - acp)
+        return torch.clamp(snr, max=self.min_snr) / (snr + 1)
 
     # --- conditioning -------------------------------------------------------------------
     def condition(self, image: torch.Tensor, region: torch.Tensor, lesion: torch.Tensor,
@@ -58,25 +68,39 @@ class InpaintDiffusion(nn.Module):
         maps = av.expand(-1, -1, *image.shape[2:])
         return torch.cat([image * (1 - region) * av, region, lesion, maps], dim=1)
 
-    def random_available(self, b: int, device: torch.device) -> torch.Tensor:
-        """All contrasts, except with probability `p_drop` one random contrast is hidden."""
+    def random_available(self, b: int, device: torch.device,
+                         present: torch.Tensor | None = None) -> torch.Tensor:
+        """All contrasts, except with probability `p_drop` one random contrast is hidden.
+
+        `present` (B, C) marks the contrasts the scan has (e.g. LEMON: FLAIR only); missing ones
+        are never available, and dropout never hides the last contrast a sample has left.
+        """
         av = torch.ones(b, self.C, device=device)
         if self.C > 1 and self.p_drop > 0:
             drop = torch.rand(b, device=device) < self.p_drop
             which = torch.randint(0, self.C, (b,), device=device)
             av[drop, which[drop]] = 0
+        if present is not None:
+            present = present.to(device=device, dtype=av.dtype)
+            av = av * present
+            empty = av.sum(1) == 0
+            av[empty] = present[empty]
         return av
 
     # --- training -----------------------------------------------------------------------
     def loss(self, x0: torch.Tensor, region: torch.Tensor, lesion: torch.Tensor,
              loss_mask: torch.Tensor | None = None,
-             available: torch.Tensor | None = None) -> torch.Tensor:
+             available: torch.Tensor | None = None,
+             present: torch.Tensor | None = None) -> torch.Tensor:
         """v-prediction MSE, weighted 1 inside R and `outside_weight` elsewhere, on the
-        available contrasts only. `loss_mask` (B, 1, ...) excludes voxels (e.g. background)."""
+        available contrasts only. `loss_mask` (B, 1, ...) excludes voxels (e.g. background).
+        `present` (B, C): contrasts the scans have (default: all); missing ones get no input
+        and no loss. With `min_snr`, each sample is also weighted by `timestep_weight`."""
         b = x0.shape[0]
         if available is None:
-            available = (self.random_available(b, x0.device) if self.training
-                         else torch.ones(b, self.C, device=x0.device))
+            available = (self.random_available(b, x0.device, present) if self.training
+                         else (torch.ones(b, self.C, device=x0.device) if present is None
+                               else present.to(device=x0.device, dtype=x0.dtype)))
         t = torch.randint(0, self.T, (b,), device=x0.device).long()
         noise = torch.randn_like(x0)
         xt = self.scheduler.add_noise(x0, noise, t)
@@ -86,7 +110,10 @@ class InpaintDiffusion(nn.Module):
         if loss_mask is not None:
             w = w * loss_mask
         w = w * available[:, :, None, None, None]  # (B, C, ...)
-        return (w * (pred - v) ** 2).sum() / (w.sum() + 1e-8)
+        err = w * (pred - v) ** 2
+        if self.min_snr:  # per-sample weight; normalisation unchanged, so off = identical
+            err = err * self.timestep_weight(t).to(err.dtype)[:, None, None, None, None]
+        return err.sum() / (w.sum() + 1e-8)
 
     # --- sampling -----------------------------------------------------------------------
     @torch.no_grad()
@@ -133,14 +160,15 @@ class InpaintDiffusion(nn.Module):
 def build_model(contrasts: int = 2, channels: tuple[int, ...] = (64, 128, 256, 256),
                 attention: tuple[bool, ...] = (False, False, False, True),
                 num_res_blocks: int = 2, timesteps: int = 1000, p_drop: float = 0.3,
-                norm_groups: int = 32, head_channels: int = 32) -> InpaintDiffusion:
+                norm_groups: int = 32, head_channels: int = 32,
+                min_snr: float | None = None) -> InpaintDiffusion:
     """MONAI 3D diffusion U-Net; input = noisy image + conditioning, output = v."""
     net = DiffusionModelUNet(
         spatial_dims=3, in_channels=contrasts + n_cond(contrasts), out_channels=contrasts,
         channels=tuple(channels), attention_levels=tuple(attention),
         num_res_blocks=num_res_blocks, norm_num_groups=norm_groups,
         num_head_channels=head_channels, use_flash_attention=torch.cuda.is_available())
-    return InpaintDiffusion(net, contrasts, timesteps, p_drop=p_drop)
+    return InpaintDiffusion(net, contrasts, timesteps, p_drop=p_drop, min_snr=min_snr)
 
 
 def build_from_config(m: dict) -> InpaintDiffusion:
@@ -149,7 +177,8 @@ def build_from_config(m: dict) -> InpaintDiffusion:
                        attention=tuple(m["attention"]), num_res_blocks=m["num_res_blocks"],
                        timesteps=m["timesteps"], p_drop=m.get("p_drop", 0.3),
                        norm_groups=m.get("norm_groups", 32),
-                       head_channels=m.get("head_channels", 32))
+                       head_channels=m.get("head_channels", 32),
+                       min_snr=m.get("min_snr"))
 
 
 def ema_update(ema: nn.Module, model: nn.Module, decay: float) -> None:

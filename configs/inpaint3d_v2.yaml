@@ -1,0 +1,46 @@
+# synthSEL v2 (docs/plan_drago_2026-12-11.md): the same 3D mask-conditioned diffusion model as
+# inpaint3d.yaml, trained for lesion filling as well as synthesis:
+#   - transplant regions: real lesion shapes from other scans, filled with the scan's own tissue
+#   - several data sources (ImaginEM, MSLesSeg, healthy LEMON FLAIR) with fixed probabilities
+#   - Min-SNR-gamma loss weighting, larger batch (several GPUs), more patches seen
+# Ablation runs override parts of it (slurm/drago/train_v2.sbatch, RUN=R1|R2|R3).
+
+data:
+  cache: data/interim/combined_cache_v2          # prepare_scans.py combine; set on the cluster
+  splits: data/interim/combined_cache_v2/splits.json
+  patch: 96
+  kind_p: {lesion: 0.35, rim: 0.25, healthy: 0.15, transplant: 0.25}
+  # pairs are drawn by source (patches.source_of); every source in the train split needs one
+  source_p: {IMAGINEM: 0.6, MSL: 0.25, LEMON: 0.15}
+  transplant: {margin: [0, 1], jitter: 3.0, window: 64, csf_z: -1.0, max_csf: 0.25, tries: 10}
+  augment: false
+
+model:
+  contrasts: 2
+  channels: [64, 128, 256, 256]
+  attention: [false, false, false, true]
+  num_res_blocks: 2
+  timesteps: 1000
+  p_drop: 0.3
+  min_snr: 5.0          # Min-SNR-gamma (Hang et al., 2023); null = off (v1)
+
+train:
+  steps: 125000         # x batch 8 x 4 GPUs = 4.0 M patches (v1: 0.48 M); fix after the smoke test
+  batch: 8              # per GPU (H200, 141 GB); v1 used 2 x accum 2 on a 40 GB A100
+  accum: 1
+  lr: 1.0e-4
+  warmup: 2000
+  ema: 0.999
+  grad_clip: 1.0
+  workers: 10           # per GPU (12 CPUs per H200 on Drago)
+  bf16: true
+  log_every: 100
+  val_every: 2000
+  val_batches: 25
+  ckpt_every: 2000
+  seed: 0
+  out: runs/inpaint3d_v2
+
+sample:
+  steps: 100
+  eta: 0.0
