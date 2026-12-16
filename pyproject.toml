@@ -53,3 +53,9 @@ target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "NPY"]
+
+[tool.ruff.lint.pycodestyle]
+max-line-length = 120  # usage examples in docstrings are kept on one line
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/tables/*" = ["E501"]  # LaTeX captions are written on one line

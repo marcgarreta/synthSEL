@@ -1,18 +1,16 @@
-.PHONY: install test lint format cov
+.PHONY: install test cov lint fix
 
-install:
-	uv sync
+install:        ## core + deep learning + figure dependencies
+	uv sync --all-extras
 
-test:
+test:           ## unit tests (fast, no patient data)
 	uv run pytest -m "not slow"
 
-lint:
-	uv run ruff check .
-	uv run ruff format --check .
-
-format:
-	uv run ruff check --fix .
-	uv run ruff format .
-
-cov:
+cov:            ## tests + coverage report in htmlcov/index.html
 	uv run pytest -m "not slow" --cov --cov-report=term-missing --cov-report=html
+
+lint:           ## ruff lint
+	uv run ruff check .
+
+fix:            ## let ruff fix what it can
+	uv run ruff check --fix .

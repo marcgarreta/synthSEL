@@ -152,7 +152,7 @@ def test_pv_growth_is_exact_subvoxel_and_cumulative(scene, rng):
         assert [c.distance_mm for c in grows] == sorted(c.distance_mm for c in grows)
         assert grows[0].distance_mm < 1.0  # 5 % of a small ball is less than one voxel
     # coverage is monotonic over time and lives only outside the baseline lesions
-    for a, b in zip(steps, steps[1:]):
+    for a, b in zip(steps, steps[1:], strict=False):
         assert (b.fraction >= a.fraction - 1e-6).all()
     assert not (steps[-1].fraction[base > 0] > 0).any()
     # rims are blended, not painted voxel by voxel, and no new lesion lands on a rim

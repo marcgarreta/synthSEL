@@ -11,7 +11,7 @@
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 set -eo pipefail
 NL="${NL:-$LUSTRE/newlesion}"
-mk() { uv run python -I scripts/make_newlesion_cases.py "$@" --cache "$CACHE"; }
+mk() { uv run python -I scripts/synthesis/make_newlesion_cases.py "$@" --cache "$CACHE"; }
 
 mk real --split train --out "$NL/real" &
 mk real --split val --out "$NL/real_val" &

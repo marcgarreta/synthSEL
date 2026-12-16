@@ -10,7 +10,7 @@
 # (printed per log line) and speed (s/step) before the long run.
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 require_gpu
-uv run --extra dl python -I scripts/train_inpainting.py --config configs/inpaint3d.yaml --set \
+uv run --extra dl python -I scripts/training/train_inpainting.py --config configs/inpaint3d.yaml --set \
   data.cache="$CACHE" data.splits="$CACHE/splits.json" train.out="$RUNS/smoke" \
   train.steps=300 train.log_every=50 train.val_every=300 train.val_batches=5 \
   train.ckpt_every=300 train.workers=30

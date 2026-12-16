@@ -1,4 +1,4 @@
-"""scripts/msr_mni.py --space native: crop/pad to the grid and resampling to 1 mm."""
+"""scripts/msrepaint/msr_mni.py --space native: crop/pad to the grid and resampling to 1 mm."""
 
 import importlib.util
 from pathlib import Path
@@ -7,7 +7,7 @@ import nibabel as nib
 import numpy as np
 
 spec = importlib.util.spec_from_file_location(
-    "msr_mni", Path(__file__).resolve().parents[1] / "scripts" / "msr_mni.py")
+    "msr_mni", Path(__file__).resolve().parents[1] / "scripts" / "msrepaint" / "msr_mni.py")
 msr_mni = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(msr_mni)
 

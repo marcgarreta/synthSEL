@@ -31,27 +31,27 @@ py() { uv run --extra dl python -I "$@"; }
 # A4 cases (CPU): one test set per ISBI rater
 for r in 1 2; do
   c="$LUSTRE/isbi_cache"; [[ $r == 2 ]] && c="$LUSTRE/isbi_cache_r2"
-  [[ -d "$XS/isbi_r$r" ]] || py scripts/make_crosssec_cases.py scans --cache "$c" --split test \
+  [[ -d "$XS/isbi_r$r" ]] || py scripts/synthesis/make_crosssec_cases.py scans --cache "$c" --split test \
     --out "$XS/isbi_r$r"
 done
 # A3 cases: heuristic and CarveMix on CPU in the background, diffusion on the GPU
 for r in heuristic carvemix; do
-  py scripts/make_newlesion_cases.py synth --render "$r" --cache "$LUSTRE/lemon_cache" \
+  py scripts/synthesis/make_newlesion_cases.py synth --render "$r" --cache "$LUSTRE/lemon_cache" \
     --split test --bank-cache "$CACHE" --out "$NL/lemon_$r" &
 done
 # A1
-py scripts/evaluate_inpainting.py --cache "$LUSTRE/isbi_cache" --split test --checkpoint "$CKPT" \
+py scripts/evaluation/evaluate_inpainting.py --cache "$LUSTRE/isbi_cache" --split test --checkpoint "$CKPT" \
   --n "$N_EXT" --out "$RESULTS/inpainting_${TAG}_isbi"
-py scripts/evaluate_inpainting.py --cache "$LUSTRE/lemon_cache" --split test --checkpoint "$CKPT" \
+py scripts/evaluation/evaluate_inpainting.py --cache "$LUSTRE/lemon_cache" --split test --checkpoint "$CKPT" \
   --n "$N_EXT" --kinds healthy --flair-only --out "$RESULTS/inpainting_${TAG}_lemon"
 # B2
-py scripts/evaluate_real_change.py isbi --raw "$ISBI_RAW" --checkpoint "$CKPT" \
+py scripts/evaluation/evaluate_real_change.py isbi --raw "$ISBI_RAW" --checkpoint "$CKPT" \
   --out "$RESULTS/real_change_${TAG}/isbi"
 # A3
-py scripts/make_newlesion_cases.py synth --render diffusion --cache "$LUSTRE/lemon_cache" \
+py scripts/synthesis/make_newlesion_cases.py synth --render diffusion --cache "$LUSTRE/lemon_cache" \
   --split test --bank-cache "$CACHE" --checkpoint "$CKPT" --out "$NL/lemon_diffusion"
 wait
-py scripts/evaluate_insertion.py --cache "$CACHE" --out "$RESULTS/insertion_${TAG}_lemon" \
+py scripts/evaluation/evaluate_insertion.py --cache "$CACHE" --out "$RESULTS/insertion_${TAG}_lemon" \
   --cases heuristic="$NL/lemon_heuristic" carvemix="$NL/lemon_carvemix" \
           diffusion="$NL/lemon_diffusion"
 # A4: every finished cross-sectional arm
@@ -59,7 +59,7 @@ for ck in "$RUNS"/crosssec/xs_*/last.pt; do
   [[ -f "$ck" ]] || continue
   name=$(basename "$(dirname "$ck")")
   for r in 1 2; do
-    py scripts/evaluate_newlesion.py --checkpoint "$ck" --cases "$XS/isbi_r$r" \
+    py scripts/evaluation/evaluate_newlesion.py --checkpoint "$ck" --cases "$XS/isbi_r$r" \
       --out "$RESULTS/crosssec/$name/isbi_r$r" --save-pred 0
   done
 done

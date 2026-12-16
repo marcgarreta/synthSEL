@@ -1,13 +1,13 @@
 """Original implementations of two published T1w lesion fillers, run as external programs.
 
-Used only as baselines for lesion filling (`scripts/evaluate_filling.py`);
+Used only as baselines for lesion filling (`scripts/evaluation/evaluate_filling.py`);
 nothing here re-implements the methods. NiftySeg's `seg_FillLesions` is wrapped in
 `synthsel.dynamics.published.niftyseg_fill`.
 
 - **FSL lesion filling** (Battaglini et al., 2012): FSL's `lesion_filling`, with the white-matter
   mask from FSL's `fast` (partial-volume estimate of white matter above 0.5) as the method's
   documentation prescribes, plus the lesion voxels; relaxed to > 0.1 when lesion_filling refuses
-  a lesion with no white matter on its border. T1w only. Installed with `scripts/setup_external_fillers.sh`
+  a lesion with no white matter on its border. T1w only. Installed with `scripts/data/setup_external_fillers.sh`
   (FSL's own conda packages `fsl-lesions`, `fsl-fast4`), found in `$FSL_BIN`, `PATH` or
   `~/opt/fsl/bin`.
 - **FastSurfer-LIT** (Pollak et al., 2025): the `lit-inpainting` command of the `neurolit` package
@@ -42,7 +42,7 @@ def _find(name: str, env: str, fallback: Path) -> str:
         exe = p if p.is_file() else p / name
         if exe.is_file() and os.access(exe, os.X_OK):
             return str(exe)
-    raise FileNotFoundError(f"{name} not found: run scripts/setup_external_fillers.sh or set ${env}")
+    raise FileNotFoundError(f"{name} not found: run scripts/data/setup_external_fillers.sh or set ${env}")
 
 
 def find_fsl(name: str) -> str:

@@ -1,8 +1,8 @@
 # 3D mask-conditioned diffusion inpainting of MS lesions (FLAIR + T1), ImaginEM.
-# Used by scripts/train_inpainting.py; paths are overridden on the command line on CESGA.
+# Used by scripts/training/train_inpainting.py; paths are overridden on the command line on CESGA.
 
 data:
-  cache: data/interim/imaginem_cache   # written by scripts/prepare_imaginem.py
+  cache: data/interim/imaginem_cache   # written by scripts/data/prepare_imaginem.py
   splits: data/interim/imaginem_cache/splits.json
   patch: 96                            # voxels per side (about 85-90 mm); divisible by 8
   kind_p: {lesion: 0.4, rim: 0.35, healthy: 0.25}

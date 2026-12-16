@@ -72,11 +72,11 @@ Cada cambio va detrás de una opción en el config, para que el modelo actual se
 
 | # | Cambio | Ficheros | Prueba |
 |---|---|---|---|
-| C1 | **Promediar N muestras** en el relleno (`--samples N`); guardar la muestra 0 y la media | `scripts/evaluate_filling.py` | Con N=1 da lo mismo que ahora |
+| C1 | **Promediar N muestras** en el relleno (`--samples N`); guardar la muestra 0 y la media | `scripts/evaluation/evaluate_filling.py` | Con N=1 da lo mismo que ahora |
 | C2 | **Nuevo tipo de parche `transplant`**: máscara de lesión real de otro sujeto colocada en tejido sin lesión, con L vacía, y la imagen original como referencia. Formas tomadas de un banco de máscaras (ImaginEM train + MSLesSeg + Open MS), con preferencia por la sustancia blanca periventricular y profunda | `src/synthsel/diffusion/patches.py`, `configs/` | Test: R no toca lesiones reales; L = 0; distribución de volúmenes y distancia a ventrículos parecida a la del test |
-| C3 | **Mezcla de datasets** con probabilidad por fuente (`data.source_p`; fuente = prefijo del nombre, y todo lo que no es MSL/OMSX/ISBI/LEMON es ImaginEM, cuyos prefijos son los centros FIS/MSVIS/TTO) y sujetos sanos (solo parches `healthy` / `transplant`; contrastes que faltan fuera de la entrada y de la pérdida) | `patches.py`, `ddpm.py`, `scripts/train_inpainting.py`, `scripts/prepare_scans.py` (`lemon --split train --exclude`) | Proporciones por fuente; LEMON nunca pide T1 |
+| C3 | **Mezcla de datasets** con probabilidad por fuente (`data.source_p`; fuente = prefijo del nombre, y todo lo que no es MSL/OMSX/ISBI/LEMON es ImaginEM, cuyos prefijos son los centros FIS/MSVIS/TTO) y sujetos sanos (solo parches `healthy` / `transplant`; contrastes que faltan fuera de la entrada y de la pérdida) | `patches.py`, `ddpm.py`, `scripts/training/train_inpainting.py`, `scripts/data/prepare_scans.py` (`lemon --split train --exclude`) | Proporciones por fuente; LEMON nunca pide T1 |
 | C4 | **Min-SNR-γ** (γ=5) como peso de la pérdida (`model.loss_weight: minsnr`) | `src/synthsel/diffusion/ddpm.py` (`loss`) | Con la opción apagada, la pérdida es idéntica |
-| C5 | **DDP** con `torchrun` (sampler por rango, EMA y checkpoints solo en rango 0, `last.pt` compatible con la reanudación actual) | `scripts/train_inpainting.py` | 1 GPU = resultado actual; 2 GPU en L40 sin errores |
+| C5 | **DDP** con `torchrun` (sampler por rango, EMA y checkpoints solo en rango 0, `last.pt` compatible con la reanudación actual) | `scripts/training/train_inpainting.py` | 1 GPU = resultado actual; 2 GPU en L40 sin errores |
 | C6 | `configs/inpaint3d_v2.yaml`: `kind_p` = lesion 0.35 / rim 0.25 / healthy 0.15 / transplant 0.25; batch por GPU según la prueba de humo | `configs/` | — |
 
 C1 es útil **ya** para el M3 en CESGA, con el modelo actual: hacerlo primero.

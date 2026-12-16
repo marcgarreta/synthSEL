@@ -59,7 +59,7 @@ which is how CarveMix and MSRepaint augment a labelled set.
 |---|---|---|---|
 | 0 ✓ | **Check which time point the ImaginEM lesion masks match.** `seg` is one map per pair (1 = pre-existing, 2 = new). Default: follow-up FLAIR with `seg > 0`; alternative: baseline with `seg == 1`. Check on a few pairs that the mask borders fit the FLAIR of that time point (overlay figure, and FLAIR contrast inside the mask at t0 vs t1) | Mac | 1 h |
 | 1 | **Code** (with unit tests): `build_unet(in_channels)`; a 1-channel path in the augmentation (no shift); lesion centres stored under a neutral key (`lesions`) so the patch sampler works for both tasks; `--subset-seed` in `train_newlesion.py`, separate from the training seed | Mac | 0.5 day |
-| 2 | `scripts/make_crosssec_cases.py` with three sources: `real` (ImaginEM split → 1-channel cases), `synth` (synthetic FLAIR of an existing new-lesion case + label = cached real lesions ∪ inserted lesions, restricted to the real25 patients), `openms` (`coregistered_resampled/`: z-score inside `brainmask.nii.gz`, crop to the brain, `consensus_gt` as label; already 1 mm) | Mac | 0.5 day |
+| 2 | `scripts/synthesis/make_crosssec_cases.py` with three sources: `real` (ImaginEM split → 1-channel cases), `synth` (synthetic FLAIR of an existing new-lesion case + label = cached real lesions ∪ inserted lesions, restricted to the real25 patients), `openms` (`coregistered_resampled/`: z-score inside `brainmask.nii.gz`, crop to the brain, `consensus_gt` as label; already 1 mm) | Mac | 0.5 day |
 | 3 | Real and Open MS cases; synthetic variant 0 for heuristic, CarveMix, diffusion (from `$LUSTRE/newlesion/synth_*`) | CESGA CPU | ~15 min |
 | 4 | Synthetic variants 1-3: `make_newlesion_cases.py synth --seed 1..3` limited to the 54 real25 pairs, three renderers | CESGA GPU (diffusion), CPU (others) | ~2 GPU-h |
 | 5 | Train + evaluate 5 arms × 3 seeds with a `slurm/10_crosssec_train.sbatch` (copy of 06 with the `xs_*` arms) | CESGA GPU | 15 × ~35 min, queued by the group GPU limit |
@@ -67,7 +67,7 @@ which is how CarveMix and MSRepaint augment a labelled set.
 
 ## Step 0 result (7 December 2026): the masks fit the follow-up
 
-`scripts/check_label_timepoint.py` on 30 training pairs (per-pair values in
+`scripts/data/check_label_timepoint.py` on 30 training pairs (per-pair values in
 `docs/T2/label_timepoint.csv`); FLAIR z-scored in the brain, ring = 2 voxels around the mask:
 
 | Label | Measure | Baseline | Follow-up | Wilcoxon p |

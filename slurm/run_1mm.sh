@@ -36,7 +36,7 @@ J+=($(CKPT="$CK" TAG=final1mm sb "$GEN" slurm/18_fill_baselines.sbatch))
 J+=($(CKPT="$CK" RESAMPLE=2 TAG=final1mm_resample2 sb "$GEN" slurm/09_resample_ablation.sbatch))
 J+=($(sb "$GEN" -J synthsel-flaironly -p short --gres=gpu:a100:1 -c 32 --mem=120G -t 08:00:00 \
   -o logs/%x-%j.out --wrap "source slurm/env.sh; require_gpu; set -eo pipefail; \
-  uv run --extra dl python -I scripts/evaluate_inpainting.py --cache \$CACHE --checkpoint $CK \
+  uv run --extra dl python -I scripts/evaluation/evaluate_inpainting.py --cache \$CACHE --checkpoint $CK \
   --n 300 --flair-only --out \$RESULTS/inpainting_final1mm_flaironly"))
 # 5. synthetic follow-ups: large binary growth, sub-voxel binary growth, partial volume
 S05=$(CKPT="$CK" TAG=final1mm_grow05 LIMIT=20 GROW_MM="0.5 2.0" SKIP_INPAINT=1 \

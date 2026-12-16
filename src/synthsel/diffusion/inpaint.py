@@ -20,7 +20,7 @@ from synthsel.dynamics.evolution import EvolutionStep, components
 
 def load_model(checkpoint: str | Path, device: str = "cuda", use_ema: bool = True
                ) -> tuple[InpaintDiffusion, dict]:
-    """Model and its training config from a checkpoint written by `scripts/train_inpainting.py`."""
+    """Model and its training config from a checkpoint written by `scripts/training/train_inpainting.py`."""
     ck = torch.load(checkpoint, map_location="cpu", weights_only=False)
     cfg = ck["config"]
     model = build_from_config(cfg)

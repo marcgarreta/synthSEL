@@ -13,8 +13,8 @@ source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 set -eo pipefail
 NL="${NL:-$LUSTRE/newlesion}"
 XS="${XS:-$LUSTRE/crosssec}"
-xs() { uv run python -I scripts/make_crosssec_cases.py "$@"; }
-nl() { uv run python -I scripts/make_newlesion_cases.py "$@" --cache "$CACHE"; }
+xs() { uv run python -I scripts/synthesis/make_crosssec_cases.py "$@"; }
+nl() { uv run python -I scripts/synthesis/make_newlesion_cases.py "$@" --cache "$CACHE"; }
 
 xs subset --cache "$CACHE" --fraction 0.25 --seed 0 --out "$XS/real25.txt"
 xs real --cache "$CACHE" --split train --out "$XS/real" &

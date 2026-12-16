@@ -8,7 +8,7 @@
 #SBATCH -t 1-00:00:00
 #SBATCH -o logs/%x-%j.out
 # MSRepaint-style synthesis comparison, step 3 (GPU): train LST-AI's network (its own training
-# code, from scratch, FLAIR + T1) on one arm, then test it (scripts/msr_evaluate.py).
+# code, from scratch, FLAIR + T1) on one arm, then test it (scripts/msrepaint/msr_evaluate.py).
 #   for a in isbi carvemix carvemix_h synth_carve synth_dict; do for s in 0 1 2; do
 #     ARM=$a SEED=$s sbatch slurm/22_msr_train.sbatch; done; done
 # Every arm sees the same number of training volumes (SAMPLES), whatever its size:
@@ -38,5 +38,5 @@ PYTHONPATH="$LST" python -m lst_training.train --train-data "$DATA" --shape 192 
   --in-channels 2 --epochs "$EPOCHS" --batch-size "$BATCH" --amp --seed "$SEED" --workers 16 \
   --out-dir "$OUT" --name "$NAME"
 CK=$(ls "$OUT"/UNet3D_MS_final_*.pt)
-PYTHONPATH="$LST:$PWD/src" python scripts/msr_evaluate.py --checkpoints "$CK" \
+PYTHONPATH="$LST:$PWD/src" python scripts/msrepaint/msr_evaluate.py --checkpoints "$CK" \
   --tests "$DIR/openms" "$DIR/mslesseg_test" "$DIR/imaginem_test" --out "$RES/$NAME"

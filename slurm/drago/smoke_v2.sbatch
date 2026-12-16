@@ -30,14 +30,14 @@ COMMON=(data.cache="$DATA" data.splits="$SPLITS" "data.source_p={MSL: 1.0}" trai
 for B in 2 4; do
   OUT="$RUNS/smoke_v2_b$B"; rm -rf "$OUT"
   echo "== 1 GPU, batch $B"
-  CUDA_VISIBLE_DEVICES=0 uv run --extra dl python -I scripts/train_inpainting.py \
+  CUDA_VISIBLE_DEVICES=0 uv run --extra dl python -I scripts/training/train_inpainting.py \
     --config configs/inpaint3d_v2.yaml --set "${COMMON[@]}" train.batch=$B train.steps=60 \
     train.out="$OUT" || echo "batch $B failed (out of memory?)"
 done
 OUT="$RUNS/smoke_v2_ddp"; rm -rf "$OUT"
 echo "== 2 GPUs (DDP), batch 2 per GPU, 80 steps, then resume to 120"
 for S in 80 120; do
-  uv run --extra dl torchrun --standalone --nproc-per-node 2 scripts/train_inpainting.py \
+  uv run --extra dl torchrun --standalone --nproc-per-node 2 scripts/training/train_inpainting.py \
     --config configs/inpaint3d_v2.yaml --set "${COMMON[@]}" train.batch=2 train.steps=$S \
     train.out="$OUT"
 done

@@ -201,7 +201,7 @@ def test_evaluation_summary_splits_random_regions_by_layout():
     import importlib.util
     from pathlib import Path
 
-    path = Path(__file__).parents[1] / "scripts" / "evaluate_inpainting.py"
+    path = Path(__file__).parents[1] / "scripts" / "evaluation" / "evaluate_inpainting.py"
     spec = importlib.util.spec_from_file_location("evaluate_inpainting", path)
     ev = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ev)

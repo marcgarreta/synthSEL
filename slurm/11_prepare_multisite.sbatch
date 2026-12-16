@@ -12,11 +12,11 @@
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 set -eo pipefail
 export COMBINED="${COMBINED:-$LUSTRE/combined_cache}"   # ImaginEM ($CACHE) + MSLesSeg train
-uv run python -I scripts/prepare_scans.py mslesseg --raw "$LUSTRE/mslesseg/raw/MSLesSeg Dataset" \
+uv run python -I scripts/data/prepare_scans.py mslesseg --raw "$LUSTRE/mslesseg/raw/MSLesSeg Dataset" \
   --cache "$LUSTRE/mslesseg_cache"
-uv run python -I scripts/prepare_scans.py openms_cross --raw "$LUSTRE/openms_cross_raw" \
+uv run python -I scripts/data/prepare_scans.py openms_cross --raw "$LUSTRE/openms_cross_raw" \
   --cache "$LUSTRE/openms_cross_cache"
-uv run python -I scripts/prepare_scans.py combine --cache "$COMBINED" \
+uv run python -I scripts/data/prepare_scans.py combine --cache "$COMBINED" \
   --parts "$CACHE" "$LUSTRE/mslesseg_cache"
 # smoke test: the training sampler draws lesion, rim and healthy patches from the new scans
 uv run --extra dl python -I - <<'PY'

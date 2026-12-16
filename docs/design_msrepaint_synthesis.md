@@ -26,9 +26,9 @@ dropped, since the masks are placed by affine MNI alignment, not by deformable r
 
 | # | Script | Job |
 |---|---|---|
-| 1 | `scripts/msr_mni.py` (every set to MNI), `scripts/msr_make_arms.py carvemix` | `slurm/20_msr_prepare.sbatch` (CPU) |
-| 2 | `scripts/msr_make_arms.py synth_carve / synth_dict` (1 mm synthSEL checkpoint) | `slurm/21_msr_render.sbatch` (GPU array) |
-| 3 | LST-AI `lst_training.train`, then `scripts/msr_evaluate.py` | `slurm/22_msr_train.sbatch` (GPU, ARM x SEED) |
+| 1 | `scripts/msrepaint/msr_mni.py` (every set to MNI), `scripts/msrepaint/msr_make_arms.py carvemix` | `slurm/20_msr_prepare.sbatch` (CPU) |
+| 2 | `scripts/msrepaint/msr_make_arms.py synth_carve / synth_dict` (1 mm synthSEL checkpoint) | `slurm/21_msr_render.sbatch` (GPU array) |
+| 3 | LST-AI `lst_training.train`, then `scripts/msrepaint/msr_evaluate.py` | `slurm/22_msr_train.sbatch` (GPU, ARM x SEED) |
 
 ## Caveats
 

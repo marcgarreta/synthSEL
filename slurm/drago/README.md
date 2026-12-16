@@ -12,7 +12,7 @@ root of `~/synthSEL` on Drago (`ssh mgarreta@drago.csic.es`); data, caches and c
 | Smoke test (2 L40, public data) | Drago | `sbatch slurm/drago/smoke_v2.sbatch` |
 | Patient data (after D1) | Mac | `PATIENT_DATA_OK=1 bash slurm/drago/sync_data.sh imaginem lemon_filling` |
 | LEMON training cache (after D2) | Mac, then copy | `prepare_scans.py lemon --split train --exclude <15 test ids> --voxel 1.0 ...` |
-| Combined cache (R3) | Drago | `uv run python -I scripts/prepare_scans.py combine --cache ~/data/combined_cache_v2 --parts ~/data/imaginem_cache_1mm ~/data/mslesseg_cache ~/data/lemon_train_cache` |
+| Combined cache (R3) | Drago | `uv run python -I scripts/data/prepare_scans.py combine --cache ~/data/combined_cache_v2 --parts ~/data/imaginem_cache_1mm ~/data/mslesseg_cache ~/data/lemon_train_cache` |
 | Training | Drago | `RUN=R1 sbatch slurm/drago/train_v2.sbatch` (also R2, R3) |
 | Evaluation | Drago | `RUN=R3 sbatch slurm/drago/eval_v2.sbatch` |
 | Results | Mac | `rsync -a mgarreta@drago.csic.es:synthSEL/results_drago/ results_drago/` |

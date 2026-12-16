@@ -43,7 +43,7 @@ mkdir -p "$OUT"
 MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
 if [ "$MEM" -gt 60000 ]; then BATCH=4; ACCUM=1; else BATCH=2; ACCUM=2; fi
 echo "arm $ARM | data $DATA | from $START | +$EXTRA steps | batch $BATCH x accum $ACCUM"
-uv run --extra dl python -I scripts/train_inpainting.py --config configs/inpaint3d.yaml --set \
+uv run --extra dl python -I scripts/training/train_inpainting.py --config configs/inpaint3d.yaml --set \
   data.cache="$DATA" data.splits="$DATA/splits.json" train.out="$OUT" \
   train.batch=$BATCH train.accum=$ACCUM train.steps=$((120000 + EXTRA)) train.workers=30 \
   data.augment="${AUG:-false}" ${KINDP:+"data.kind_p=$KINDP"}

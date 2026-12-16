@@ -25,14 +25,14 @@ echo "checkpoint $CKPT | tag $TAG | sets $SETS"
 for s in $SETS; do
   case "$s" in
     brainweb|lemon)
-      uv run --extra dl python -I scripts/evaluate_filling.py "$s" \
+      uv run --extra dl python -I scripts/evaluation/evaluate_filling.py "$s" \
         --cases "$LUSTRE/filling/$s" --checkpoint "$CKPT" --methods $METHODS \
         --out "$RESULTS/filling_$TAG/$s" ;;
     imaginem)
-      uv run --extra dl python -I scripts/evaluate_filling.py imaginem --cache "$CACHE" \
+      uv run --extra dl python -I scripts/evaluation/evaluate_filling.py imaginem --cache "$CACHE" \
         --limit 30 --checkpoint "$CKPT" --methods $METHODS --out "$RESULTS/filling_$TAG/imaginem" ;;
     inpainting)
-      uv run --extra dl python -I scripts/evaluate_inpainting.py --cache "$CACHE" \
+      uv run --extra dl python -I scripts/evaluation/evaluate_inpainting.py --cache "$CACHE" \
         --checkpoint "$CKPT" --n 300 --out "$RESULTS/inpainting_$TAG" ;;
     *) echo "unknown set $s"; exit 1 ;;
   esac

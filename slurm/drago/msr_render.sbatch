@@ -21,7 +21,7 @@ CKPT="${CKPT:-$LUSTRE/synthsel_runs_1mm/inpaint3d/step_120000.pt}"
 SHARDS="${SLURM_ARRAY_TASK_COUNT:-1}"; SHARD="${SLURM_ARRAY_TASK_ID:-0}"
 for ARM in synth_carve synth_dict; do
   echo "arm $ARM | shard $SHARD/$SHARDS | checkpoint $CKPT | $(date)"
-  uv run python -I scripts/msr_make_arms.py "$ARM" --isbi "$MNI/isbi" \
+  uv run python -I scripts/msrepaint/msr_make_arms.py "$ARM" --isbi "$MNI/isbi" \
     --lemon "$MNI/lemon" --dictionary "$MNI/imaginem_train" "$MNI/mslesseg_train" \
     --out "$MSR/arms" --checkpoint "$CKPT" --per-space "${PER_SPACE:-100}" \
     --ddim-steps "${DDIM_STEPS:-50}" --shard "$SHARD" --shards "$SHARDS"

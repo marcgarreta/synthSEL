@@ -84,3 +84,29 @@ def render_step(image: np.ndarray, before: np.ndarray, step: EvolutionStep,
         out[c][band] = smooth[band]
     out[:, ~brain] = 0
     return out
+
+
+def naive_fill(image: np.ndarray, region: np.ndarray, lesion: np.ndarray, brain: np.ndarray,
+               other: np.ndarray | None = None) -> np.ndarray:
+    """Ring median for healthy voxels; ring median + lesion contrast of the patch for lesion.
+
+    `other` (lesions outside the region) is left out of the healthy ring. Lesion tissue next to
+    the region is recognised by its sign (brighter than the ring on FLAIR, darker on T1), so that
+    CSF next to a lesion is not taken for lesion.
+    """
+    out = image.copy()
+    other = np.zeros_like(region) if other is None else other
+    bg = ring(region, 1, 3) & brain & ~region & ~other
+    les_ctx = lesion.any()
+    for c in range(image.shape[0]):
+        base = float(np.median(image[c][bg])) if bg.any() else 0.0
+        out[c][region & ~lesion] = base
+        if les_ctx:
+            sign = 1.0 if c == 0 else -1.0  # FLAIR lesions bright, T1 lesions dark
+            near = ring(region, 0, 3) & ~region & brain
+            # contrast of visible lesion tissue next to the region (rim case), else default
+            visible = near & (sign * (image[c] - base) > 1.0)
+            val = (float(np.median(image[c][visible])) if visible.sum() >= 5
+                   else base + 2.0 * sign if c == 0 else base + sign)
+            out[c][lesion] = val
+    return out

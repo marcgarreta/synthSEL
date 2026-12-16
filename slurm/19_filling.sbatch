@@ -6,9 +6,9 @@
 #SBATCH --mem=120G
 #SBATCH -t 24:00:00
 #SBATCH -o logs/%x-%j.out
-# Lesion filling against a lesion-free reference (scripts/evaluate_filling.py): FSL, NiftySeg,
+# Lesion filling against a lesion-free reference (scripts/evaluation/evaluate_filling.py): FSL, NiftySeg,
 # FastSurfer-LIT and synthSEL on one test set per job, all methods on the same GPU node.
-# Installed once on the login node: FSL (`LIT=0 bash scripts/setup_external_fillers.sh`),
+# Installed once on the login node: FSL (`LIT=0 bash scripts/data/setup_external_fillers.sh`),
 # NiftySeg (slurm/00b_build_niftyseg.sh), neuroLIT (~/opt/lit-venv).
 # BrainWeb and LEMON cases are built locally and copied first:
 #   rsync -a data/interim/filling/ ft3.cesga.es:'$LUSTRE'/filling/
@@ -35,5 +35,5 @@ else
   src=(--cases "${CASES:-$LUSTRE/filling/$SET}")
 fi
 echo "set $SET | methods $METHODS | checkpoint $CKPT"
-uv run --extra dl python -I scripts/evaluate_filling.py "$SET" "${src[@]}" --checkpoint "$CKPT" \
+uv run --extra dl python -I scripts/evaluation/evaluate_filling.py "$SET" "${src[@]}" --checkpoint "$CKPT" \
   --methods $METHODS --out "${OUT:-$RESULTS/filling/$SET}" ${EXTRA:-}

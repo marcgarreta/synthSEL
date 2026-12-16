@@ -27,21 +27,21 @@ N_EXT="${N_EXT:-150}"   # regions per kind on the external sets (300 on ImaginEM
 echo "checkpoint $CKPT | tag $TAG | parts $PARTS"
 for part in $PARTS; do
   case "$part" in
-    imaginem) uv run --extra dl python -I scripts/evaluate_inpainting.py --cache "$CACHE" \
+    imaginem) uv run --extra dl python -I scripts/evaluation/evaluate_inpainting.py --cache "$CACHE" \
         --checkpoint "$CKPT" --n 300 --out "$RESULTS/inpainting_${TAG}" ;;
-    mslesseg) uv run --extra dl python -I scripts/evaluate_inpainting.py \
+    mslesseg) uv run --extra dl python -I scripts/evaluation/evaluate_inpainting.py \
         --cache "$LUSTRE/mslesseg_cache" --split test --checkpoint "$CKPT" --n "$N_EXT" \
         --out "$RESULTS/inpainting_${TAG}_mslesseg" ;;
-    openms) uv run --extra dl python -I scripts/evaluate_inpainting.py \
+    openms) uv run --extra dl python -I scripts/evaluation/evaluate_inpainting.py \
         --cache "$LUSTRE/openms_cross_cache" --split test --checkpoint "$CKPT" --n "$N_EXT" \
         --out "$RESULTS/inpainting_${TAG}_openms" ;;
-    random) uv run --extra dl python -I scripts/evaluate_inpainting.py --cache "$CACHE" \
+    random) uv run --extra dl python -I scripts/evaluation/evaluate_inpainting.py --cache "$CACHE" \
         --checkpoint "$CKPT" --n 300 --kinds random --fill-n 0 \
         --out "$RESULTS/inpainting_${TAG}_random" ;;
-    thick) uv run --extra dl python -I scripts/evaluate_inpainting.py --cache "$CACHE" \
+    thick) uv run --extra dl python -I scripts/evaluation/evaluate_inpainting.py --cache "$CACHE" \
         --checkpoint "$CKPT" --n 300 --kinds rim --rim-depth 2.5 5 --min-lesion-voxels 600 \
         --fill-n 0 --out "$RESULTS/inpainting_${TAG}_thick" ;;
-    realchg) uv run --extra dl python -I scripts/evaluate_real_change.py openms \
+    realchg) uv run --extra dl python -I scripts/evaluation/evaluate_real_change.py openms \
         --raw "$REPO/data/raw/openms_longitudinal" --checkpoint "$CKPT" \
         --out "$RESULTS/real_change_${TAG}/openms" ;;
     *) echo "unknown part $part"; exit 1 ;;

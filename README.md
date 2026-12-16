@@ -6,70 +6,108 @@
 [![codecov](https://img.shields.io/codecov/c/github/marcgarreta/synthSEL?logo=codecov&label=codecov)](https://codecov.io/gh/marcgarreta/synthSEL)
 [![brewing at](https://img.shields.io/badge/brewing%20at-MSc%20Data%20Science%20UOC-2f7fbf)](https://www.uoc.edu)
 
-Synthetic generation of **MS lesions in 3D FLAIR MRI**, with the long-term aim of detecting
-**slowly expanding lesions (SEL)**. The current scope is **lesion synthesis only**: lesions are
-inserted into real FLAIR scans, and no whole-image generation is planned. This is the code for the TFM *"Generació sintètica de lesions dinàmiques en
-ressonància magnètica per a la detecció de lesions d'expansió lenta en esclerosi múltiple"*
-(MSc Data Science, UOC). Supervisor: Eloy Martinez-Heras.
+Synthetic **multiple sclerosis lesions in 3D FLAIR MRI**, with the long-term aim of detecting
+**slowly expanding lesions (SEL)**. Code of the master's thesis *"Generació sintètica de lesions
+dinàmiques en ressonància magnètica per a la detecció de lesions d'expansió lenta en esclerosi
+múltiple"* (MSc Data Science, UOC). Supervisor: Eloy Martinez-Heras.
 
-## Project structure
+## The method in short
+
+A 3D diffusion model is trained to **repaint a region of a real scan** (FLAIR + T1), given a mask
+of where lesion tissue should be. The same model does three things:
+
+1. **New lesions and growth**: lesion masks are changed with a known amount (new lesions, growing
+   rims), and the model paints the changed voxels. This gives synthetic follow-up scans whose
+   change is known exactly.
+2. **Cross-sectional synthesis**: lesions are added to a scan, healthy or not, to make training
+   data for lesion segmentation.
+3. **Lesion filling**: lesions are replaced by healthy-looking tissue.
+
+Rule-based rendering and CarveMix are used as baselines; FSL, NiftySeg and FastSurfer-LIT are the
+filling baselines.
+
+## Repository layout
 
 ```
 synthSEL/
-├── src/synthsel/          # reusable, tested library code
-│   ├── io.py              # NIfTI load/save, voxel spacing/volume
-│   ├── preprocessing.py   # intensity normalisation
-│   ├── config.py          # YAML experiment configs
-│   ├── synthesis/         # lesion masks + insertion
-│   ├── dynamics/          # (later) growth / shrinkage / SEL trajectories
-│   ├── atrophy/           # (later) deformation-based atrophy
-│   └── evaluation/        # Dice, lesion count
-├── scripts/               # thin CLI entry points, one per experiment
-├── configs/               # one YAML per experiment (expNNN_*.yaml)
-├── tests/                 # pytest unit tests (synthetic phantoms, no real data)
-├── data/                  # local only, git-ignored (raw/interim/processed/synthetic)
-├── docs/                  # notes, references
-└── thesis/                # LaTeX report + figures
+├── src/synthsel/        library code (tested)
+│   ├── data/            dataset loading, caching and patient-level splits
+│   ├── diffusion/       the 3D diffusion model, training patches, inference on whole volumes
+│   ├── dynamics/        lesion-mask evolution with known change, rule-based and published renderers
+│   ├── synthesis/       CarveMix, copy-paste and dictionary lesion masks
+│   ├── segmentation/    U-Net for the downstream lesion segmentation tests
+│   ├── evaluation/      realism and change metrics
+│   └── plotting.py      slice-drawing helpers
+├── scripts/             command-line scripts, one per step (see scripts/README.md)
+│   ├── data/  synthesis/  training/  evaluation/  msrepaint/  figures/  tables/
+├── configs/             YAML configs of the trained models
+├── slurm/               job files for the CESGA FinisTerrae III and CSIC Drago clusters
+├── tests/               unit tests on small synthetic volumes (no patient data)
+├── docs/                design notes of each experiment, references
+└── data/                local only, never committed (see data/README.md)
 ```
 
-Workflow: write reusable code in `src/synthsel/` with tests → run it via `scripts/` + `configs/`
-→ figures in `thesis/figures/`.
+Results (`results/`), figures (`figures/`), checkpoints (`runs/`) and the thesis itself are kept
+out of the repository because they are made from patient data.
 
 ## Setup
 
-Uses [uv](https://docs.astral.sh/uv/). Python is pinned to **3.14** (see `.python-version`) for reproducibility, and `uv.lock` pins every
-dependency. CI runs the same version.
+Uses [uv](https://docs.astral.sh/uv/). Python is pinned to 3.14 (`.python-version`) and `uv.lock`
+pins every dependency.
 
 ```bash
-uv sync                      # core + dev dependencies
-uv sync --extra dl           # + PyTorch / MONAI (diffusion models)
-uv sync --extra viz          # + matplotlib / jupyter
+uv sync                      # core + test tools
+uv sync --extra dl           # + PyTorch / MONAI (diffusion model, segmentation)
+uv sync --extra viz          # + matplotlib (figures)
+uv sync --all-extras         # everything
 ```
 
-## Usage
+## Running an experiment
+
+Every script is run from the repository root and documents its own options and example commands
+in its docstring (`--help` prints them too). The main path, on ImaginEM:
 
 ```bash
-make test        # unit tests
-make cov         # tests + coverage report (htmlcov/index.html)
-make lint        # ruff lint + format check
-make format      # auto-fix
+# 1. cache the data (z-score, crop to the brain, patient-level splits)
+uv run python -I scripts/data/prepare_imaginem.py
 
-# Experiment 001: heuristic lesions (edit the input paths in the config first)
-uv run python scripts/generate_static_lesions.py configs/exp001_static_spheres.yaml
+# 2. train the inpainting model
+uv run --extra dl python -I scripts/training/train_inpainting.py --config configs/inpaint3d.yaml
+
+# 3. check how well it repaints held-out tissue
+uv run --extra dl python -I scripts/evaluation/evaluate_inpainting.py \
+    --checkpoint runs/inpaint3d/last.pt --out results/inpainting
+
+# 4. synthetic follow-ups with known change, and their evaluation
+uv run --extra dl python -I scripts/synthesis/simulate_followup.py --pairs test \
+    --render heuristic diffusion --checkpoint runs/inpaint3d/last.pt
+uv run python -I scripts/evaluation/evaluate_followup.py \
+    --sim data/synthetic/followup --out results/followup
+
+# 5. thesis tables and figures from results/
+uv run python -I scripts/tables/make_tables.py
 ```
 
-## Testing and coverage
+Training and the large evaluations were run on GPU clusters: `slurm/README.md` (CESGA) and
+`slurm/drago/README.md` (Drago) list the jobs in order.
 
-- Tests use small synthetic phantoms, so they run fast in CI without patient data.
-- Tests that need real data or a GPU go under `@pytest.mark.slow`, which CI skips.
-- GitHub Actions runs ruff + pytest on Python 3.14 and uploads coverage to Codecov.
-  Add a `CODECOV_TOKEN` repository secret (Codecov → repo settings).
+## Tests
+
+```bash
+make test        # unit tests (tests that need torch are skipped without --extra dl)
+make cov         # tests + coverage report
+make lint        # ruff
+```
+
+Tests use small synthetic volumes, so they run in a few seconds without patient data. GitHub
+Actions runs lint and tests on every push.
 
 ## Data
 
-IDIBAPS data is confidential and **never committed**. `data/` and all `*.nii*` files are
-git-ignored. See [`data/README.md`](data/README.md).
+The ImaginEM data (IDIBAPS) are confidential and **never committed**: `data/` and all `*.nii*`
+files are git-ignored. Public datasets (MSSEG-2, Open MS, ISBI 2015, MSLesSeg, LEMON, BrainWeb)
+are also kept out of the repository. See [`data/README.md`](data/README.md) for the expected layout.
 
 ## License
 
-Released under the [MIT License](LICENSE). The license covers the code only, not the IDIBAPS data.
+[MIT](LICENSE). The licence covers the code only, not any of the data.

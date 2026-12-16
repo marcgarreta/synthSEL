@@ -29,14 +29,14 @@ GROW=()
 echo "checkpoint $CKPT | render $RENDER | limit $LIMIT | tag $TAG | ${GROW[*]:-default growth}"
 
 if [[ "${SKIP_INPAINT:-0}" != 1 ]]; then
-  uv run --extra dl python -I scripts/evaluate_inpainting.py --cache "$CACHE" \
+  uv run --extra dl python -I scripts/evaluation/evaluate_inpainting.py --cache "$CACHE" \
     --checkpoint "$CKPT" --n 300 --out "$RESULTS/inpainting_$TAG"
 fi
 
 # shellcheck disable=SC2086  # RENDER is a list of words
-uv run --extra dl python -I scripts/simulate_followup.py --cache "$CACHE" --pairs test \
+uv run --extra dl python -I scripts/synthesis/simulate_followup.py --cache "$CACHE" --pairs test \
   --limit "$LIMIT" --steps 3 --render $RENDER "${GROW[@]}" --checkpoint "$CKPT" \
   ${SIM_ARGS:-} --out "$SIM/$TAG"
 
-uv run python -I scripts/evaluate_followup.py --sim "$SIM/$TAG" --cache "$CACHE" \
+uv run python -I scripts/evaluation/evaluate_followup.py --sim "$SIM/$TAG" --cache "$CACHE" \
   --out "$RESULTS/followup_$TAG"

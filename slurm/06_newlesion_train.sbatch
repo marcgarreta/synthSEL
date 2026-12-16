@@ -34,11 +34,11 @@ NAME="$ARM"; [[ "$SEED" != 0 ]] && NAME="${ARM}_s$SEED"
 OUT="$RUNS/newlesion/$NAME"
 echo "arm $ARM seed $SEED: ${TRAIN[*]}"
 
-uv run --extra dl python -I scripts/train_newlesion.py "${TRAIN[@]}" --out "$OUT" \
+uv run --extra dl python -I scripts/training/train_newlesion.py "${TRAIN[@]}" --out "$OUT" \
   --set data.val="$NL/real_val" train.workers=30 train.seed="$SEED" ${STEPS:+train.steps=$STEPS}
 
 for TEST in real_test msseg2; do
   [[ -d "$NL/$TEST" ]] || { echo "no $NL/$TEST, skipped"; continue; }
-  uv run --extra dl python -I scripts/evaluate_newlesion.py --checkpoint "$OUT/last.pt" \
+  uv run --extra dl python -I scripts/evaluation/evaluate_newlesion.py --checkpoint "$OUT/last.pt" \
     --cases "$NL/$TEST" --out "$RESULTS/newlesion/$NAME/$TEST" --save-pred 3
 done

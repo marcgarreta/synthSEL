@@ -25,7 +25,7 @@ else
   DIR="$MNI"; ARMS="$MSR/arms"; DICT=(--dictionary "$MNI/imaginem_train" "$MNI/mslesseg_train")
 fi
 echo "arm $ARM | space $SPACE | shard $SHARD/$SHARDS | checkpoint $CKPT"
-uv run --extra dl python -I scripts/msr_make_arms.py "$ARM" --isbi "$DIR/isbi" \
+uv run --extra dl python -I scripts/msrepaint/msr_make_arms.py "$ARM" --isbi "$DIR/isbi" \
   --lemon "$DIR/lemon" "${DICT[@]}" \
   --out "$ARMS" --checkpoint "$CKPT" --per-space "${PER_SPACE:-200}" \
   --shard "$SHARD" --shards "$SHARDS" ${MSR_EXTRA:-}

@@ -1,5 +1,5 @@
 # New-lesion segmentation (downstream test of the synthetic follow-ups).
-# Used by scripts/train_newlesion.py; the training cases (the "arm") are given on the command
+# Used by scripts/training/train_newlesion.py; the training cases (the "arm") are given on the command
 # line, e.g. --train data/newlesion/real or --train data/newlesion/synth_diffusion.
 
 data:

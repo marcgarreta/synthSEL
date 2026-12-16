@@ -26,7 +26,7 @@ Two growth modes (`EvolutionConfig.growth`):
   with `dist` its distance (mm) to the baseline lesion, `h` the mean voxel size and `D_t` the
   border displacement solved so that V_0 + sum(f) * voxel = V_t. Sub-voxel growth is therefore
   represented exactly and accumulates over steps. The binary label map marks f >= 0.5; the
-  image is a blend (1 - f) * tissue + f * lesion (see `scripts/simulate_followup.py`).
+  image is a blend (1 - f) * tissue + f * lesion (see `scripts/synthesis/simulate_followup.py`).
 
 The image side (painting the grown rim as lesion, the eroded rim as healthy tissue) is done by
 `synthsel.diffusion.inpaint` or by the heuristic baseline in `synthsel.dynamics.render`.
@@ -234,8 +234,8 @@ def plan_pv_growth(labels: np.ndarray, allowed: np.ndarray, spacing: tuple[float
         v0 = float(les.sum()) * voxel
         rate = rates.get(lid, 0.0)
 
-        def vol(d: float) -> float:
-            return v0 + float(coverage(dist, d, h)[ok].sum()) * voxel
+        def vol(d: float) -> float:  # used only inside this iteration
+            return v0 + float(coverage(dist, d, h)[ok].sum()) * voxel  # noqa: B023
 
         vols, ds = [v0], [0.0]
         v_max = vol(max_mm)

@@ -18,11 +18,11 @@ XS="${XS:-$LUSTRE/crosssec}"
 CKPT="${CKPT:-$RUNS/inpaint3d/step_120000.pt}"
 echo "checkpoint $CKPT"
 for s in 1 2 3; do
-  uv run --extra dl python -I scripts/make_newlesion_cases.py synth --render diffusion \
+  uv run --extra dl python -I scripts/synthesis/make_newlesion_cases.py synth --render diffusion \
     --checkpoint "$CKPT" --split train --cache "$CACHE" --seed "$s" --only "$XS/real25.txt" \
     --out "$NL/synth_diffusion_s$s"
 done
-uv run python -I scripts/make_crosssec_cases.py synth --cache "$CACHE" --only "$XS/real25.txt" \
+uv run python -I scripts/synthesis/make_crosssec_cases.py synth --cache "$CACHE" --only "$XS/real25.txt" \
   --out "$XS/synth_diffusion" --from "$NL/synth_diffusion" "$NL/synth_diffusion_s1" \
   "$NL/synth_diffusion_s2" "$NL/synth_diffusion_s3"
 echo "synth_diffusion: $(ls "$XS/synth_diffusion" | wc -l) cases"

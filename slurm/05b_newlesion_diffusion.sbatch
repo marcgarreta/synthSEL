@@ -16,6 +16,6 @@ set -eo pipefail
 NL="${NL:-$LUSTRE/newlesion}"
 CKPT="${CKPT:-$RUNS/inpaint3d/step_120000.pt}"
 echo "checkpoint $CKPT"
-uv run --extra dl python -I scripts/make_newlesion_cases.py synth --render diffusion \
+uv run --extra dl python -I scripts/synthesis/make_newlesion_cases.py synth --render diffusion \
   --checkpoint "$CKPT" --split train --cache "$CACHE" --out "$NL/synth_diffusion"
 echo "synth_diffusion: $(ls "$NL/synth_diffusion" | wc -l) cases"

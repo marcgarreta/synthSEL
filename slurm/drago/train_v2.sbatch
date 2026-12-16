@@ -32,6 +32,6 @@ esac
 [[ -n "$BATCH" ]] && SET+=(train.batch="$BATCH")
 OUT="$RUNS/inpaint3d_v2_$RUN"
 echo "run $RUN | data $DATA | $NGPU GPUs | out $OUT | ${SET[*]}"
-uv run --extra dl torchrun --standalone --nproc-per-node "$NGPU" scripts/train_inpainting.py \
+uv run --extra dl torchrun --standalone --nproc-per-node "$NGPU" scripts/training/train_inpainting.py \
   --config configs/inpaint3d_v2.yaml --set data.cache="$DATA" data.splits="$DATA/splits.json" \
   train.out="$OUT" train.workers=$(( ${SLURM_CPUS_PER_TASK:-48} / NGPU - 2 )) "${SET[@]}"

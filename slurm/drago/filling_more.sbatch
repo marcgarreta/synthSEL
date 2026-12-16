@@ -6,7 +6,7 @@
 #SBATCH --mem=64G
 #SBATCH -t 2-00:00:00
 #SBATCH -o logs/%x-%j.out
-# synthSEL lesion filling on the extra test sets (scripts/evaluate_filling.py: msseg2, isbi,
+# synthSEL lesion filling on the extra test sets (scripts/evaluation/evaluate_filling.py: msseg2, isbi,
 # mslesseg), one sample and the mean of 8. FSL, NiftySeg, FastSurfer-LIT and the
 # "unfilled"/"floor" rows run on CESGA with the same case selection.
 #   SETS="msseg2" sbatch slurm/drago/filling_more.sbatch
@@ -27,6 +27,6 @@ for s in $SETS; do
     *) echo "unknown set $s"; exit 1 ;;
   esac
   echo "set $s | cases $C | methods $METHODS | checkpoint $CKPT"
-  uv run --extra dl python -I scripts/evaluate_filling.py "$s" --cases "$C" \
+  uv run --extra dl python -I scripts/evaluation/evaluate_filling.py "$s" --cases "$C" \
     --checkpoint "$CKPT" --methods $METHODS --out "$RESULTS/filling/$s"
 done

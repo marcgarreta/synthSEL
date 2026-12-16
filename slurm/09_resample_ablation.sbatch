@@ -19,5 +19,5 @@ RESAMPLE="${RESAMPLE:-2}"
 TAG="${TAG:-$(basename "$CKPT" .pt)_resample$RESAMPLE}"
 echo "checkpoint $CKPT | resample $RESAMPLE | tag $TAG"
 
-uv run --extra dl python -I scripts/evaluate_inpainting.py --cache "$CACHE" \
+uv run --extra dl python -I scripts/evaluation/evaluate_inpainting.py --cache "$CACHE" \
   --checkpoint "$CKPT" --n 300 --resample "$RESAMPLE" --out "$RESULTS/inpainting_$TAG"
