@@ -37,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from scipy.ndimage import binary_dilation, binary_erosion, zoom
+from scipy.ndimage import binary_dilation, binary_erosion, distance_transform_edt, zoom
 from torch.utils.data import Dataset
 
 from synthsel.data.imaginem import CHANNELS, Pair, load_cached
@@ -46,8 +46,12 @@ from synthsel.synthesis.copy_paste import STRUCT_26
 
 KIND_P = {"lesion": 0.4, "rim": 0.35, "healthy": 0.25}
 LESION_KINDS = ("lesion", "rim", "random")  # need a lesion in the scan itself
-# rim: shell depth (mm, uniform) and probability of a one-voxel healthy margin outside it
-RIM = {"depth": [0.8, 2.5], "margin_p": 0.5}
+# rim: shell depth (mm, uniform) and probability of a one-voxel healthy margin outside it.
+# Deep shells (off by default, `big_p` = 0): with probability `big_p` the lesion is drawn in
+# proportion to its volume instead of uniformly, so the few large lesions (most of the lesion
+# volume) are used, and the shell depth is drawn from `deep` (mm), capped at `fit` x the
+# lesion's largest inner distance so that a core is left.
+RIM = {"depth": [0.8, 2.5], "margin_p": 0.5, "big_p": 0.0, "deep": [2.5, 5.0], "fit": 0.8}
 # random: blob volume as a fraction of the lesion's (log-uniform), kept within `volume` mm^3,
 # so the blob cuts the lesion instead of swallowing it (most lesions are small); how far
 # (voxels) from the lesion border the blob centre may fall; and the probability that it falls
@@ -220,7 +224,7 @@ class InpaintPatches(Dataset):
                 return None
             p = self.kind_p[free] / self.kind_p[free].sum()
             kind = self.kinds[free[rng.choice(len(free), p=p)]]
-        placed = None
+        placed, deep = None, False
         if kind == "healthy":
             centre = self._healthy_centre(pair, rng)
             if centre is None:
@@ -231,6 +235,10 @@ class InpaintPatches(Dataset):
                 return None
             wlo, wregion = placed
             centre = wlo + np.asarray(wregion.shape) // 2
+        elif kind == "rim" and self.rim["big_p"] > 0 and rng.uniform() < self.rim["big_p"]:
+            size = np.asarray([r[3] for r in index], float)
+            centre = np.asarray(index[rng.choice(len(index), p=size / size.sum())][:3])
+            deep = True
         else:
             centre = np.asarray(index[rng.integers(len(index))][:3])
         jitter = rng.integers(-self.size // 8, self.size // 8 + 1, 3)
@@ -262,7 +270,11 @@ class InpaintPatches(Dataset):
             elif kind == "random":
                 region = self._random_region(lesion, brain, pair.spacing, rng)
             else:  # rim: outer shell of the lesion plus a small margin
-                depth = float(rng.uniform(*self.rim["depth"]))
+                lo, hi = self.rim["deep"] if deep else self.rim["depth"]
+                if deep:  # keep a core: at most `fit` of the lesion's inner radius
+                    inner = float(distance_transform_edt(lesion, sampling=pair.spacing).max())
+                    hi = max(lo, min(hi, self.rim["fit"] * inner))
+                depth = float(rng.uniform(lo, hi))
                 core = shrink(lesion, depth, pair.spacing)
                 if not core.any() or core.sum() == lesion.sum():
                     return None

@@ -197,6 +197,20 @@ def test_rim_depth_and_margin_are_configurable(cache):
     assert all(b["region"].sum() > b["lesion"].sum() for b in with_margin)
 
 
+def test_deep_shells_are_thicker_and_keep_a_core(cache):
+    def regions(rim):
+        ds = InpaintPatches(str(cache), ["FIS_001_01", "FIS_002_01"], size=32,
+                            kind_p={"rim": 1.0}, seed=0, rim={"margin_p": 0.0, **rim})
+        return [ds[i] for i in range(30)]
+
+    usual, deep = regions({}), regions({"big_p": 1.0})
+    mean = lambda bs: np.mean([float(b["region"].sum()) for b in bs])  # noqa: E731
+    assert mean(deep) > mean(usual)
+    for b in deep:  # the shell is lesion (L = R) and part of the lesion is left as a core
+        assert torch.equal(b["lesion"], b["region"])
+        assert ((b["lesions"] > 0) & (b["region"] == 0)).any()
+
+
 def test_evaluation_summary_splits_random_regions_by_layout():
     import importlib.util
     from pathlib import Path

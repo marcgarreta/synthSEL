@@ -17,6 +17,10 @@
 #   ARM=random    ImaginEM only; a quarter of the regions are `random` blobs across lesion
 #                 borders (diffusion.patches), the other kinds keep their relative shares, so
 #                 shrinkage-like and thick-growth layouts are trained (compare with control)
+#   ARM=thick     ImaginEM only; half of the shell (rim) regions as in control (0.8-2.5 mm), half
+#                 deep shells (2.5-5 mm, at most 0.8 x the lesion's inner radius) on lesions
+#                 drawn by volume, so the grown shells of the follow-up simulation (up to
+#                 ~5 mm) are trained (diffusion.patches RIM; compare with control)
 # Both start from the same checkpoint, optimiser state and learning-rate schedule (the run
 # resumes at step 120000 with train.steps = 120000 + EXTRA), so only the data differ.
 #   ARM=control sbatch slurm/12_finetune_multisite.sbatch
@@ -24,7 +28,7 @@
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 require_gpu
 set -eo pipefail
-ARM="${ARM:?set ARM=control, multisite, transplant, augment or random}"
+ARM="${ARM:?set ARM=control, multisite, transplant, augment, random or thick}"
 EXTRA="${EXTRA:-40000}"
 START="${START:-$RUNS/inpaint3d/step_120000.pt}"
 case "$ARM" in
@@ -35,6 +39,7 @@ case "$ARM" in
     KINDP="{lesion: 0.40, rim: 0.35, healthy: 0.10, transplant: 0.15}" ;;
   random) DATA="$CACHE"
     KINDP="{lesion: 0.30, rim: 0.2625, healthy: 0.1875, random: 0.25}" ;;
+  thick) DATA="$CACHE"; RIM="{big_p: 0.5, deep: [2.5, 5.0], fit: 0.8}" ;;
   *) echo "unknown ARM $ARM"; exit 1 ;;
 esac
 OUT="$RUNS/inpaint3d_ft_$ARM"
@@ -46,4 +51,4 @@ echo "arm $ARM | data $DATA | from $START | +$EXTRA steps | batch $BATCH x accum
 uv run --extra dl python -I scripts/training/train_inpainting.py --config configs/inpaint3d.yaml --set \
   data.cache="$DATA" data.splits="$DATA/splits.json" train.out="$OUT" \
   train.batch=$BATCH train.accum=$ACCUM train.steps=$((120000 + EXTRA)) train.workers=30 \
-  data.augment="${AUG:-false}" ${KINDP:+"data.kind_p=$KINDP"}
+  data.augment="${AUG:-false}" ${KINDP:+"data.kind_p=$KINDP"} ${RIM:+"data.rim=$RIM"}
