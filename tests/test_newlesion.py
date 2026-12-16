@@ -17,6 +17,7 @@ from synthsel.segmentation.newlesion import (  # noqa: E402
     subset_by_patient,
     summarise,
     write_case,
+    write_scan_case,
 )
 
 
@@ -87,6 +88,46 @@ def test_lesion_metrics_empty_cases():
     assert m["fp"] == 1 and m["lesion_f1"] == 0.0 and m["dice"] == 0.0
 
 
+def test_lesion_metrics_voxel_and_volume():
+    gt = np.zeros((20, 20, 20), bool)
+    gt[2:6, 2:6, 2:6] = True  # 64 voxels
+    pred = np.zeros_like(gt)
+    pred[2:6, 2:6, 2:4] = True  # 32 voxels, all inside gt
+    pred[10:12, 10:12, 10:12] = True  # 8 voxels outside
+    m = lesion_metrics(pred, gt, spacing=(1.0, 1.0, 2.0))
+    assert m["voxel_tpr"] == pytest.approx(32 / 64)
+    assert m["voxel_ppv"] == pytest.approx(32 / 40)
+    assert m["volume_difference"] == pytest.approx(abs(40 - 64) / 64)
+    assert m["gt_volume_mm3"] == 128.0 and m["pred_volume_mm3"] == 80.0
+
+
+def test_lesion_metrics_min_overlap():
+    gt = np.zeros((20, 20, 20), bool)
+    gt[2:12, 2:12, 2:12] = True  # 1000 voxels
+    pred = np.zeros_like(gt)
+    pred[2:4, 2:4, 2:4] = True  # 8 voxels inside: 0.8% of the gt lesion, 100% of itself
+    assert lesion_metrics(pred, gt)["tp_gt"] == 1  # any touching voxel
+    m = lesion_metrics(pred, gt, min_overlap=0.1)
+    assert m["tp_gt"] == 0 and m["lesion_sensitivity"] == 0.0
+    assert m["tp_pred"] == 1 and m["fp"] == 0
+
+
+def test_lesion_metrics_empty_voxel_ratios():
+    z = np.zeros((8, 8, 8), bool)
+    m = lesion_metrics(z, z)
+    assert math.isnan(m["voxel_ppv"]) and math.isnan(m["voxel_tpr"])
+    assert math.isnan(m["volume_difference"])
+
+
+def test_summarise_counts_fp_on_empty_cases():
+    rows = [{"dice": 0.5, "fp": 2, "n_gt": 1, "n_pred": 3, "tp_gt": 1, "tp_pred": 1},
+            {"dice": float("nan"), "fp": 1, "n_gt": 0, "n_pred": 1, "tp_gt": 0, "tp_pred": 0},
+            {"dice": float("nan"), "fp": 0, "n_gt": 0, "n_pred": 0, "tp_gt": 0, "tp_pred": 0}]
+    s = summarise(rows)
+    assert s["fp_empty_cases"] == 2 and s["fp_empty_mean"] == 0.5 and s["fp_empty_any"] == 0.5
+    assert math.isnan(s["voxel_ppv_mean"])  # missing keys in old rows are tolerated
+
+
 def test_summarise_pools_counts():
     rows = [{"dice": 0.5, "lesion_sensitivity": 1.0, "lesion_precision": 0.5, "lesion_f1": 2 / 3,
              "fp": 1, "n_gt": 1, "n_pred": 2, "tp_gt": 1, "tp_pred": 1},
@@ -139,3 +180,24 @@ def test_unet_trains_and_predicts_whole_volume(case_dir):
     assert prob.shape == case.label.shape
     assert prob.min() >= 0 and prob.max() <= 1
     assert (prob[np.asarray(case.image[0]) == 0] == 0).all()
+
+
+def test_scan_case_one_channel_samples_trains_and_predicts(tmp_path, rng):
+    """Cross-sectional cases: 1-channel FLAIR, all lesions, sampled around every lesion."""
+    shape = (40, 40, 40)
+    brain = ball(shape, (20, 20, 20), 18)
+    lesions = ball(shape, (12, 20, 20), 3) | ball(shape, (28, 20, 20), 2)
+    flair = np.where(lesions, 2.0, np.where(brain, 0.1, 0.0)).astype(np.float32)
+    write_scan_case(tmp_path, "MSVIS_003_01", flair, lesions, (1.0, 1.0, 1.0), "test")
+    case = load_case(tmp_path / "MSVIS_003_01", mmap=False)
+    assert case.image.shape == (1, *shape) and len(case.meta["lesion_centres"]) == 2
+    ds = NewLesionPatches([tmp_path / "MSVIS_003_01"], size=16, samples=10, p_pos=1.0, seed=0)
+    assert all(float(ds[i]["label"].sum()) > 0 for i in range(5))  # centred on lesions
+    assert ds[0]["image"].shape == (1, 16, 16, 16)
+    img, lab = rescan_augment(case.image.astype(np.float32), case.label > 0, rng)  # no shift
+    assert img.shape == (1, *shape) and lab.sum() == (case.label > 0).sum()
+    model = build_unet((4, 4, 8, 8, 16, 4), in_channels=1)
+    model(torch.randn(1, 1, 32, 32, 32)).sum().backward()
+    model.eval()
+    prob = predict(model, case.image, size=32, overlap=0.25, device="cpu", bf16=False)
+    assert prob.shape == shape

@@ -66,8 +66,8 @@ def simulate(args) -> dict:
 
     rng = np.random.default_rng(args.seed)
     donors = json.loads((args.cache / "splits.json").read_text())["train"]
-    bank = LesionBank(str(args.cache), donors, max_lesions=300, min_mm3=60, max_mm3=250,
-                      seed=args.seed)
+    bank = LesionBank(str(args.cache), donors, max_lesions=300, min_mm3=args.new_mm3[0],
+                      max_mm3=args.new_mm3[1], seed=args.seed)
     no_new = EvolutionConfig(n_new=(0, 0))
     kinds, rates = {target: "grow"}, {target: args.grow_mm}
 
@@ -228,7 +228,7 @@ def plot(d: dict, out: Path) -> None:
             "trained on ImaginEM FLAIR + T1, 96³ patches\n"
             "DDIM sampling; outside R the real image is\n"
             "kept at every step (RePaint-style)\n"
-            "R = grown rim + new lesion (+1-voxel margin)",
+            "R = grown shell + new lesion (+1-voxel margin)",
             ha="center", va="center", fontsize=9,
             bbox={"boxstyle": "round,pad=0.6", "fc": "#f4f1ea", "ec": "#9da3ad"})
     ax = fig.add_subplot(gs[2, 5:8])
@@ -286,6 +286,8 @@ def main() -> None:
     ap.add_argument("--grow-mm", type=float, default=1.0)
     ap.add_argument("--ddim-steps", type=int, default=50)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--new-mm3", type=float, nargs=2, default=(60.0, 250.0),
+                    help="volume range of the new lesion (mm^3); larger ones are easier to see")
     ap.add_argument("--out", type=Path, default=Path("figures/pipeline_overview"))
     ap.add_argument("--recompute", action="store_true")
     args = ap.parse_args()

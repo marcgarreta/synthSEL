@@ -75,6 +75,14 @@ def main() -> None:
         for c in rec["changes"]:
             by_step[c["step"]].append(c)
 
+        # lesions measured at each step, chosen once per pair so that every renderer is evaluated on
+        # the same lesion-steps (the stable controls are a random subset of --max-stable lesions)
+        keeps = {}
+        for k in range(1, rec["steps"] + 1):
+            stable = [c for c in by_step[k] if c["kind"] == "stable"]
+            keeps[k] = {c["lesion"] for c in by_step[k] if c["kind"] in ("grow", "shrink")}
+            keeps[k] |= {c["lesion"] for c in rng.permutation(stable)[: args.max_stable]}
+
         for renderer in rec["renderers"]:
             imgs = [np.stack([load(folder / "t0_flair.nii.gz", meta, "flair_baseline"),
                               load(folder / "t0_t1.nii.gz", meta, "t1_baseline")])]
@@ -85,9 +93,7 @@ def main() -> None:
             brain = imgs[0][0] != 0
             for k in range(1, rec["steps"] + 1):
                 changes = by_step[k]
-                stable = [c for c in changes if c["kind"] == "stable"]
-                keep = {c["lesion"] for c in changes if c["kind"] in ("grow", "shrink")}
-                keep |= {c["lesion"] for c in rng.permutation(stable)[: args.max_stable]}
+                keep = keeps[k]
                 for c in changes:
                     if c["kind"] == "new":
                         m = labels[k] == c["lesion"]

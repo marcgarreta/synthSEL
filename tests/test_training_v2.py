@@ -142,3 +142,73 @@ def test_failed_draws_do_not_change_the_source_mix(cache):
     ds._try = flaky
     counts = Counter(ds[i]["source"] for i in range(2000))
     assert abs(counts["LEMON"] / 2000 - 0.5) < 0.04
+
+
+# --- random regions and configurable shells ----------------------------------------------
+
+def test_random_region_lies_near_a_lesion_and_l_is_its_lesion_voxels(cache):
+    from scipy.ndimage import binary_dilation
+
+    ds = InpaintPatches(str(cache), ["FIS_001_01", "FIS_002_01"], size=32,
+                        kind_p={"random": 1.0}, seed=0)
+    for i in range(40):
+        b = ds[i]
+        region, lesion = b["region"][0] > 0, b["lesion"][0] > 0
+        lesions, brain = b["lesions"][0] > 0, b["brain"][0] > 0
+        assert region.sum() >= 4
+        assert not (region & ~brain).any()
+        assert torch.equal(lesion, region & lesions)  # L = the lesion voxels inside R
+        near = binary_dilation(lesions.numpy(), iterations=ds.rnd["reach"] + 2)
+        assert (region.numpy() & near).any()  # centred within `reach` of a lesion border
+
+
+def test_random_regions_give_every_layout(cache):
+    """L empty (tissue against a lesion), partial (a lesion cut by R) and full all occur."""
+    ds = InpaintPatches(str(cache), ["FIS_001_01", "FIS_002_01"], size=32,
+                        kind_p={"random": 1.0}, seed=0)
+    layouts = Counter()
+    for i in range(150):
+        b = ds[i]
+        frac = float(b["lesion"].sum() / b["region"].sum())
+        layouts["empty" if frac == 0 else "full" if frac == 1 else "partial"] += 1
+    assert all(layouts[k] > 0 for k in ("empty", "partial", "full")), layouts
+
+
+def test_random_is_a_lesion_kind_so_healthy_scans_fall_back(cache):
+    ds = InpaintPatches(str(cache), ["LEMON_001"], size=32,
+                        kind_p={"random": 0.5, "healthy": 0.5}, seed=0)
+    for i in range(10):
+        assert ds[i]["lesion"].sum() == 0
+
+
+def test_rim_depth_and_margin_are_configurable(cache):
+    def regions(depth, margin_p):
+        ds = InpaintPatches(str(cache), ["FIS_001_01", "FIS_002_01"], size=32,
+                            kind_p={"rim": 1.0}, seed=0,
+                            rim={"depth": [depth, depth], "margin_p": margin_p})
+        return [ds[i] for i in range(20)]
+
+    thin, thick = regions(1.0, 0.0), regions(2.0, 0.0)
+    for b in thin + thick:  # no margin: the shell is all lesion, L = R
+        assert torch.equal(b["lesion"], b["region"])
+    mean = lambda bs: np.mean([float(b["region"].sum()) for b in bs])  # noqa: E731
+    assert mean(thick) > mean(thin)
+    with_margin = regions(1.0, 1.0)
+    assert all(b["region"].sum() > b["lesion"].sum() for b in with_margin)
+
+
+def test_evaluation_summary_splits_random_regions_by_layout():
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).parents[1] / "scripts" / "evaluate_inpainting.py"
+    spec = importlib.util.spec_from_file_location("evaluate_inpainting", path)
+    ev = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ev)
+    rows = [{"kind": "random", "item": i, "method": "diffusion", "voxels": 10,
+             "lesion_frac": f, "mae_c0": float(i)} for i, f in enumerate([0.0, 0.0, 0.5, 1.0])]
+    s = ev.summarise(rows)
+    assert s["random_empty/diffusion"]["mae_c0"]["n"] == 2
+    assert s["random_partial/diffusion"]["mae_c0"]["median"] == 2.0
+    assert s["random_full/diffusion"]["mae_c0"]["n"] == 1
+    assert s["random/diffusion"]["mae_c0"]["n"] == 4

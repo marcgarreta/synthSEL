@@ -11,17 +11,18 @@
 #   Open MS cross-sectional coregistered_resampled/ copied to $LUSTRE/openms_cross_raw
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 set -eo pipefail
+export COMBINED="${COMBINED:-$LUSTRE/combined_cache}"   # ImaginEM ($CACHE) + MSLesSeg train
 uv run python -I scripts/prepare_scans.py mslesseg --raw "$LUSTRE/mslesseg/raw/MSLesSeg Dataset" \
   --cache "$LUSTRE/mslesseg_cache"
 uv run python -I scripts/prepare_scans.py openms_cross --raw "$LUSTRE/openms_cross_raw" \
   --cache "$LUSTRE/openms_cross_cache"
-uv run python -I scripts/prepare_scans.py combine --cache "$LUSTRE/combined_cache" \
+uv run python -I scripts/prepare_scans.py combine --cache "$COMBINED" \
   --parts "$CACHE" "$LUSTRE/mslesseg_cache"
 # smoke test: the training sampler draws lesion, rim and healthy patches from the new scans
 uv run --extra dl python -I - <<'PY'
 import json, os, collections
 from synthsel.diffusion.patches import InpaintPatches
-c = os.environ["LUSTRE"] + "/combined_cache"
+c = os.environ.get("COMBINED", os.environ["LUSTRE"] + "/combined_cache")
 names = [n for n in json.load(open(c + "/splits.json"))["train"] if n.startswith("MSL_")]
 for kind in ("lesion", "rim", "healthy"):
     ds = InpaintPatches(c, names, size=96, samples_per_epoch=20, kind_p={kind: 1.0}, seed=0)

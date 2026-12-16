@@ -7,6 +7,10 @@
     uv run --extra dl python -I scripts/evaluate_real_change.py openms \
         --raw data/raw/openms_longitudinal --checkpoint runs/inpaint3d/step_120000.pt \
         --out results/real_change/openms
+    # ISBI 2015: new lesions between consecutive time points (both raters agree), external
+    uv run --extra dl python -I scripts/evaluate_real_change.py isbi \
+        --raw data/raw/isbi2015/training --checkpoint runs/inpaint3d/step_120000.pt \
+        --out results/real_change/isbi
 
 For each pair the baseline is kept and only the voxels that really changed are repainted, by:
 
@@ -21,6 +25,12 @@ Open MS change regions have no direction label; they are split by the sign of th
 difference (follow-up minus baseline, z-scored): increases next to a bright baseline structure
 (an approximate baseline lesion, FLAIR z > --bright-z) are "enlarging", other increases "new",
 decreases "decrease" (painted as healthy tissue). Images are resampled to --voxel mm isotropic.
+
+ISBI 2015 has no change mask: lesions were delineated separately at each time point, so the
+difference of two masks also contains delineation noise. A lesion of time point t+1 is taken as
+new only when both raters mark it at t+1 (overlap) and neither rater marks anything within one
+voxel of it at t; components below --min-new voxels are ignored. The preprocessed images are
+already registered to the 1 mm MNI template, so consecutive time points share one grid.
 
 Writes <out>/per_region.csv, <out>/summary.json and <out>/examples.npz (crops of the first
 regions, for figures).
@@ -133,6 +143,51 @@ def openms_pairs(args) -> Iterator[dict]:
                "change": change, "brain": brain}
 
 
+def isbi_pairs(args) -> Iterator[dict]:
+    import nibabel as nib
+
+    from synthsel.data.imaginem import brain_bbox, zscore
+
+    def load(path: Path) -> np.ndarray:
+        return np.asanyarray(nib.load(path).dataobj).astype(np.float32)
+
+    for pdir in sorted(args.raw.glob("training0*"))[: args.limit or None]:
+        stems = sorted(f.name.replace("_flair_pp.nii", "")
+                       for f in (pdir / "preprocessed").glob("*_flair_pp.nii"))
+        for s0, s1 in zip(stems[:-1], stems[1:], strict=True):
+            img = {s: [load(pdir / "preprocessed" / f"{s}_{m}_pp.nii") for m in ("flair", "mprage")]
+                   for s in (s0, s1)}
+            masks = {(s, r): load(pdir / "masks" / f"{s}_mask{r}.nii") > 0.5
+                     for s in (s0, s1) for r in (1, 2)}
+            brain = (img[s0][0] != 0) & (img[s1][0] != 0)
+            box = brain_bbox(brain)
+            vol = {s: np.stack([zscore(v, brain)[0][box] for v in img[s]]) for s in (s0, s1)}
+            brain = brain[box]
+            m = {k: v[box] & brain for k, v in masks.items()}
+            before_any = binary_dilation(m[(s0, 1)] | m[(s0, 2)], STRUCT_26)
+            cand = components(m[(s1, 1)])
+            before = components(m[(s0, 1)])
+            after = before.copy()
+            changes, kinds, new = [], {}, np.zeros_like(brain)
+            next_id = int(before.max()) + 1
+            for k in range(1, cand.max() + 1):
+                reg = cand == k
+                agreed = (reg & m[(s1, 2)]).any()  # rater 2 marks it too
+                if reg.sum() < args.min_new or (reg & before_any).any() or not agreed:
+                    continue
+                after[reg] = next_id
+                changes.append(LesionChange(next_id, 1, "new", 0.0, 0.0))
+                kinds[next_id] = "new"
+                new |= reg
+                next_id += 1
+            if not kinds:
+                continue
+            step = EvolutionStep(after, new, np.zeros_like(new), changes)
+            yield {"name": f"{s0}_{s1[-2:]}", "base": vol[s0], "real": vol[s1], "before": before,
+                   "step": step, "kinds": kinds, "spacing": (1.0, 1.0, 1.0),
+                   "lesions_base": before > 0, "brain": brain}
+
+
 def regions_of(pair: dict) -> list[tuple[str, np.ndarray]]:
     """(kind, mask) for every changed region of a pair."""
     if "change" in pair:  # Open MS: components of the change mask, kind from the split
@@ -147,12 +202,13 @@ def regions_of(pair: dict) -> list[tuple[str, np.ndarray]]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("source", choices=["imaginem", "openms"])
+    ap.add_argument("source", choices=["imaginem", "openms", "isbi"])
     ap.add_argument("--cache", type=Path, default=Path("data/interim/imaginem_cache"))
     ap.add_argument("--split", default="test")
     ap.add_argument("--raw", type=Path, default=Path("data/raw/openms_longitudinal"))
     ap.add_argument("--voxel", type=float, default=1.0)
     ap.add_argument("--bright-z", type=float, default=2.0)
+    ap.add_argument("--min-new", type=int, default=10, help="ISBI: smallest new lesion (voxels)")
     ap.add_argument("--checkpoint", type=Path, required=True)
     ap.add_argument("--ddim-steps", type=int, default=100)
     ap.add_argument("--batch", type=int, default=4)
@@ -170,7 +226,8 @@ def main() -> None:
         "mps" if torch.backends.mps.is_available() else "cpu")
     model, mcfg = load_model(args.checkpoint, device)
     args.out.mkdir(parents=True, exist_ok=True)
-    pairs = imaginem_pairs(args) if args.source == "imaginem" else openms_pairs(args)
+    sources = {"imaginem": imaginem_pairs, "openms": openms_pairs, "isbi": isbi_pairs}
+    pairs = sources[args.source](args)
     rows, examples = [], []
     for n, pair in enumerate(pairs):
         t0 = time.time()

@@ -2,6 +2,8 @@
 
     uv run python -I scripts/prepare_imaginem.py --root data/raw/imaginem_longitudinal \
         --cache data/interim/imaginem_cache --workers 16
+    # resampled to 1 mm isotropic (the grid of MSLesSeg and ISBI 2015)
+    uv run python -I scripts/prepare_imaginem.py --voxel 1.0 --cache data/interim/imaginem_cache_1mm
 
 Writes <cache>/<pair>/{image.npy, seg.npy, meta.json} and <cache>/splits.json, a patient-level
 train/val/test split (70/10/20, stratified by cohort). Pairs already cached are skipped.
@@ -21,6 +23,9 @@ def main() -> None:
     ap.add_argument("--cache", type=Path, default=Path("data/interim/imaginem_cache"))
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--voxel", type=float, default=None,
+                    help="resample to isotropic voxels of this size in mm (e.g. 1.0); "
+                         "default: keep the native grid (0.86 or 0.94 mm)")
     ap.add_argument("--limit", type=int, default=0, help="only the first N pairs (testing)")
     args = ap.parse_args()
 
@@ -30,7 +35,7 @@ def main() -> None:
     todo = [p for p in pairs if not (args.cache / p / "meta.json").exists()]
     print(f"{len(pairs)} pairs, {len(todo)} to cache")
     with ProcessPoolExecutor(args.workers) as ex:
-        futs = {ex.submit(cache_pair, args.root, p, args.cache): p for p in todo}
+        futs = {ex.submit(cache_pair, args.root, p, args.cache, args.voxel): p for p in todo}
         for i, f in enumerate(as_completed(futs), 1):
             f.result()
             if i % 20 == 0 or i == len(todo):

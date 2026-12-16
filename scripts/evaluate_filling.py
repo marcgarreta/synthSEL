@@ -15,6 +15,20 @@ lesion-filling test, Zhang J. et al., 2025, Fig. 4). Three test sets:
                only (`prepare_filling_sets.py brainweb`).
     lemon      LEMON healthy brains with transplanted, painted lesions; FLAIR and T1
                (`prepare_filling_sets.py lemon`).
+    msseg2     MSSEG-2 (another centre, FLAIR only): the new lesions of the consensus label are
+               filled in time 2 and compared with time 1, as for ImaginEM (the cases of
+               `make_newlesion_cases.py msseg2`: both times co-registered, z-scored in the
+               brain, 1 mm). Only FLAIR, so FSL and FastSurfer-LIT (T1 only) do not apply; the
+               "floor" row is computed as for ImaginEM.
+    isbi, mslesseg
+               the same design on public longitudinal sets with FLAIR and T1, already registered
+               to MNI 1 mm by their providers: consecutive visits (k-1, k) of one patient, ISBI
+               2015 training (rater-1 masks) and the MSLesSeg patients with 2-4 visits. Each
+               visit is annotated separately, so "new" voxels also contain border noise; only
+               new lesions are filled: connected components of the visit-k mask (26-connected,
+               >= 3 voxels) that do not touch the visit-(k-1) mask dilated by one voxel. Each
+               visit is z-scored inside the common brain (lesions excluded from the statistics).
+               --cases is the raw root (ISBI: `training/`, MSLesSeg: the folder with `train/`).
 
 Methods (`--methods`):
     unfilled     the image with lesions itself (the error of not filling)
@@ -110,6 +124,85 @@ def cases_imaginem(cache: Path, limit: int, seed: int, min_voxels: int, margin: 
                    pair.spacing, (True, True), [z["flair_baseline"], z["t1_baseline"]])
 
 
+def cases_msseg2(folder: Path, limit: int, min_voxels: int) -> Iterator[Case]:
+    dirs = sorted(d for d in folder.iterdir() if (d / "meta.json").exists())
+    eligible = [d for d in dirs if int(np.load(d / "label.npy").sum()) >= min_voxels]
+    for d in eligible[:limit] if limit else eligible:
+        img = np.load(d / "image.npy").astype(np.float32)  # (time 1, time 2), FLAIR
+        brain = (img[0] != 0) | (img[1] != 0)
+        fill = (np.load(d / "label.npy") > 0) & brain
+        zero = np.zeros_like(img[0])
+        meta = json.loads((d / "meta.json").read_text())
+        yield Case(f"MSSEG2_{d.name}", np.stack([img[1], zero]) * brain,
+                   np.stack([img[0], zero]) * brain, fill, brain, np.zeros_like(brain),
+                   tuple(meta["spacing"]), (True, False), [None, None])
+
+
+def longitudinal_pairs(kind: str, root: Path) -> list[tuple[str, dict, dict]]:
+    """(name, files of visit k-1, files of visit k); files: flair, t1, mask."""
+    pairs = []
+    if kind == "isbi":
+        for pat in sorted(root.glob("training0*")):
+            visits = sorted(pat.glob("preprocessed/*_flair_pp.nii"))
+            files = []
+            for f in visits:
+                stem = f.name.replace("_flair_pp.nii", "")
+                files.append({"flair": f, "t1": f.with_name(f"{stem}_mprage_pp.nii"),
+                              "mask": pat / "masks" / f"{stem}_mask1.nii", "stem": stem})
+            for a, b in zip(files, files[1:], strict=False):
+                pairs.append((f"ISBI_{b['stem'].replace('training', '')}", a, b))
+    else:  # mslesseg: train/P<n>/T<k>/P<n>_T<k>_{FLAIR,T1,MASK}.nii.gz
+        for pat in sorted((root / "train").glob("P*"), key=lambda p: int(p.name[1:])):
+            visits = sorted((d for d in pat.glob("T*") if d.is_dir()),
+                            key=lambda d: int(d.name[1:]))
+            files = [{"flair": v / f"{pat.name}_{v.name}_FLAIR.nii.gz",
+                      "t1": v / f"{pat.name}_{v.name}_T1.nii.gz",
+                      "mask": v / f"{pat.name}_{v.name}_MASK.nii.gz", "stem": v.name}
+                     for v in visits]
+            for a, b in zip(files, files[1:], strict=False):
+                pairs.append((f"MSL_{pat.name}_{a['stem']}{b['stem']}", a, b))
+    return pairs
+
+
+def cases_longitudinal(kind: str, root: Path, limit: int, min_voxels: int) -> Iterator[Case]:
+    import nibabel as nib
+    from scipy.ndimage import label
+
+    from synthsel.data.imaginem import zscore
+
+    def vol(p: Path) -> np.ndarray:
+        return np.asanyarray(nib.load(p).dataobj).astype(np.float32)
+
+    done = 0
+    for name, a, b in longitudinal_pairs(kind, root):
+        if limit and done >= limit:
+            break
+        f0, t0, m0 = vol(a["flair"]), vol(a["t1"]), vol(a["mask"]) > 0
+        f1, t1, m1 = vol(b["flair"]), vol(b["t1"]), vol(b["mask"]) > 0
+        if not (f0.shape == t0.shape == f1.shape == t1.shape == m0.shape == m1.shape):
+            print(f"{name}: visits on different grids, skipped", flush=True)
+            continue
+        brain = (f0 > 0) & (t0 > 0) & (f1 > 0) & (t1 > 0)
+        lab, n = label(m1, structure=STRUCT_26)
+        touch = set(np.unique(lab[binary_dilation(m0, STRUCT_26)])) - {0}
+        sizes = np.bincount(lab.ravel())
+        keep = [i for i in range(1, n + 1) if i not in touch and sizes[i] >= 3]
+        fill = np.isin(lab, keep) & brain
+        if int(fill.sum()) < min_voxels:
+            continue
+        stats_mask = brain & ~m0 & ~m1
+        ref, img, raw = [], [], []
+        for x0, x1 in ((f0, f1), (t0, t1)):
+            _, mean0, std0 = zscore(x0, stats_mask)
+            _, mean1, std1 = zscore(x1, stats_mask)
+            ref.append(np.where(brain, (x0 - mean0) / std0, 0).astype(np.float32))
+            img.append(np.where(brain, (x1 - mean1) / std1, 0).astype(np.float32))
+            raw.append({"mean": mean0, "std": std0})
+        done += 1
+        yield Case(name, np.stack(img), np.stack(ref), fill, brain, (m0 | m1) & ~fill,
+                   (1.0, 1.0, 1.0), (True, True), raw)
+
+
 def cases_prepared(folder: Path, limit: int) -> Iterator[Case]:
     dirs = sorted(d for d in folder.iterdir() if (d / "meta.json").exists())
     for d in dirs[:limit] if limit else dirs:
@@ -143,9 +236,12 @@ def axial(vol: np.ndarray, z: int) -> np.ndarray:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("set", choices=["imaginem", "brainweb", "lemon"])
+    ap.add_argument("set", choices=["imaginem", "brainweb", "lemon", "msseg2", "isbi",
+                                    "mslesseg"])
     ap.add_argument("--cache", type=Path, help="imaginem: the ImaginEM cache")
-    ap.add_argument("--cases", type=Path, help="brainweb, lemon: prepare_filling_sets.py output")
+    ap.add_argument("--cases", type=Path,
+                    help="brainweb, lemon: prepare_filling_sets.py output; msseg2: "
+                         "make_newlesion_cases.py msseg2 output")
     ap.add_argument("--checkpoint", type=Path, help="synthSEL inpainting checkpoint")
     ap.add_argument("--methods", nargs="+", choices=METHODS,
                     default=["unfilled", "fsl", "niftyseg", "synthsel", "synthsel_t1"])
@@ -157,7 +253,12 @@ def main() -> None:
                     help="imaginem: voxels added around the new lesions")
     ap.add_argument("--ddim-steps", type=int, default=100)
     ap.add_argument("--samples", type=int, default=8, help="samples averaged by *_mean")
+    ap.add_argument("--resample", type=int, default=1,
+                    help="RePaint resampling: repeat each DDIM step this many times (MSRepaint: 2)")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--save-volumes", type=Path, default=None,
+                    help="also save the filled volumes (float16 npz per case and method), for "
+                         "the downstream tests of scripts/evaluate_filling_downstream.py")
     args = ap.parse_args()
 
     model = cfg = device = None
@@ -177,6 +278,10 @@ def main() -> None:
     if args.set == "imaginem":
         cases = cases_imaginem(args.cache, args.limit, args.seed, args.min_voxels,
                                args.margin)
+    elif args.set in ("isbi", "mslesseg"):
+        cases = cases_longitudinal(args.set, args.cases, args.limit, args.min_voxels)
+    elif args.set == "msseg2":
+        cases = cases_msseg2(args.cases, args.limit, args.min_voxels)
     else:
         cases = cases_prepared(args.cases, args.limit)
 
@@ -219,7 +324,8 @@ def main() -> None:
                 got.append(inpaint_regions(model, case.image, case.fill,
                                            np.zeros_like(case.fill), cfg["patch"],
                                            steps=args.ddim_steps, seed=args.seed + len(got),
-                                           device=device, available=avail))
+                                           device=device, available=avail,
+                                           resample=args.resample))
             return got[:n]
 
         for m in args.methods:
@@ -229,7 +335,7 @@ def main() -> None:
             if m == "unfilled":
                 out = case.image.copy()
             elif m == "floor":
-                if args.set != "imaginem":
+                if args.set not in ("imaginem", "msseg2", "isbi", "mslesseg"):
                     continue
                 mask = ring(case.fill, 2, 4) & case.brain & ~case.other
                 out = case.image.copy()
@@ -237,12 +343,20 @@ def main() -> None:
                 from synthsel.dynamics.external_fillers import fsl_fill
 
                 if case.available[1]:
-                    out[1] = fsl_fill(case.image[1], case.fill, case.brain, case.spacing)
+                    try:
+                        out[1] = fsl_fill(case.image[1], case.fill, case.brain, case.spacing)
+                    except RuntimeError as err:  # FSL refuses some lesions: case left out
+                        print(f"{case.name} fsl failed, case left out: {str(err)[-120:]}",
+                              flush=True)
             elif m == "lit":
                 from synthsel.dynamics.external_fillers import lit_fill
 
                 if case.available[1]:
-                    out[1] = lit_fill(case.image[1], case.fill, case.brain, case.spacing)
+                    try:
+                        out[1] = lit_fill(case.image[1], case.fill, case.brain, case.spacing)
+                    except RuntimeError as err:
+                        print(f"{case.name} lit failed, case left out: {str(err)[-120:]}",
+                              flush=True)
             elif m == "niftyseg":
                 from synthsel.dynamics.published import niftyseg_fill
 
@@ -264,8 +378,17 @@ def main() -> None:
                 rows[m].append({"case": case.name, "contrast": name,
                                 "voxels": int(mask.sum()), **r, "seconds": secs})
             slices[m][case.name] = np.stack([axial(out[c], z) for c in range(2)])
-            t1 = [x for x in rows[m] if x["case"] == case.name and x["contrast"] == "t1"]
-            msg = f"rmse_t1 {t1[0]['rmse']:.3f} nrmse {t1[0]['nrmse']:.3f}" if t1 else "-"
+            if args.save_volumes is not None and not np.isnan(out[1]).all():
+                vd = args.save_volumes / case.name
+                vd.mkdir(parents=True, exist_ok=True)
+                if not (vd / "case.npz").exists():
+                    np.savez_compressed(vd / "case.npz",
+                                        reference=case.reference.astype(np.float16),
+                                        fill=case.fill, brain=case.brain, other=case.other,
+                                        spacing=np.asarray(case.spacing))
+                np.savez_compressed(vd / f"{m}.npz", out=np.nan_to_num(out).astype(np.float16))
+            got = {x["contrast"]: x["rmse"] for x in rows[m] if x["case"] == case.name}
+            msg = " ".join(f"rmse_{c} {v:.3f}" for c, v in got.items()) or "-"
             print(f"{case.name} {m:12s} {msg} ({secs:.0f}s)", flush=True)
         save()
     print(f"wrote {args.out} ({len(names)} cases)")

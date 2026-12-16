@@ -36,6 +36,9 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--save-pred", type=int, default=0, help="save binary predictions of N cases")
+    ap.add_argument("--min-overlap", type=float, default=None,
+                    help="fraction of a lesion that must overlap to count as detected "
+                         "(default: config eval.min_overlap, else 0 = any touching voxel)")
     args = ap.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else (
@@ -43,10 +46,11 @@ def main() -> None:
     ck = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
     cfg = ck["config"]
     e = cfg["eval"]
-    model = build_unet(tuple(cfg["model"]["features"]))
+    model = build_unet(tuple(cfg["model"]["features"]), cfg["model"].get("in_channels", 2))
     model.load_state_dict(ck["model"])
     model = model.to(device).eval()
 
+    min_overlap = args.min_overlap if args.min_overlap is not None else e.get("min_overlap", 0.0)
     cases = list_cases(args.cases)
     if args.limit:
         cases = cases[: args.limit]
@@ -58,7 +62,7 @@ def main() -> None:
         prob = predict(model, case.image, cfg["data"]["patch"], e["overlap"], device,
                        bf16=cfg["train"]["bf16"])
         pred = postprocess(prob, e["threshold"], e["min_voxels"])
-        r = {"case": case.name, **lesion_metrics(pred, case.label > 0)}
+        r = {"case": case.name, **lesion_metrics(pred, case.label > 0, case.spacing, min_overlap)}
         rows.append(r)
         if i < args.save_pred:
             np.savez_compressed(args.out / f"{case.name}_pred.npz", pred=pred.astype(np.uint8))
@@ -70,7 +74,7 @@ def main() -> None:
         w.writeheader()
         w.writerows(rows)
     summary = {"checkpoint": str(args.checkpoint), "step": ck["step"], "cases_dir": str(args.cases),
-               "arm": cfg.get("arm"), **summarise(rows)}
+               "arm": cfg.get("arm"), "min_overlap": min_overlap, **summarise(rows)}
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1))
     print(json.dumps(summary, indent=1))
 

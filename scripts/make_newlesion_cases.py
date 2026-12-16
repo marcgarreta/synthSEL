@@ -84,11 +84,13 @@ def make_synth(args) -> None:
         size = mcfg["patch"]
         print(f"diffusion on {device}, {args.ddim_steps} DDIM steps", flush=True)
 
-    donors = json.loads((args.cache / "splits.json").read_text())["train"]
-    bank = LesionBank(str(args.cache), donors, max_lesions=args.bank_size, seed=args.seed)
+    bank_cache = args.bank_cache or args.cache  # healthy recipients (LEMON) take ImaginEM donors
+    donors = json.loads((bank_cache / "splits.json").read_text())["train"]
+    bank = LesionBank(str(bank_cache), donors, max_lesions=args.bank_size, seed=args.seed)
     cfg = EvolutionConfig(p_grow=0.0, p_shrink=0.0, n_new=tuple(args.n_new))
+    only = set(args.only.read_text().split()) if args.only else None
     for n, name in shard(pairs_of(args), args.shard):
-        if done(args.out, name):
+        if done(args.out, name) or (only is not None and name not in only):
             continue
         t0 = time.time()
         pair = load_cached(args.cache, name, mmap=False)
@@ -96,7 +98,8 @@ def make_synth(args) -> None:
         image = pair.image[:2].astype(np.float32)  # baseline FLAIR, T1
         brain = image[0] != 0
         base = components(pair.lesions("baseline"))
-        allowed = brain & ~csf_mask(image[1], brain) & ~(pair.seg > 1)
+        t1_missing = bool(pair.meta.get("t1_missing"))  # FLAIR-only data: CSF is dark on FLAIR too
+        allowed = brain & ~csf_mask(image[0 if t1_missing else 1], brain) & ~(pair.seg > 1)
         step = evolve_sequence(base, allowed, pair.spacing, 1, rng, cfg, bank.sample)[0]
         new_ids = [c.lesion for c in step.changes if c.kind == "new"]
         new = np.isin(step.labels, new_ids)
@@ -113,7 +116,7 @@ def make_synth(args) -> None:
         else:
             out = render_step_diffusion(model, image, step, brain, size, steps=args.ddim_steps,
                                         device=device, seed=args.seed + n, batch=args.batch,
-                                        available=(True, True))
+                                        available=(True, not t1_missing))
         write_case(args.out, name, image[0], out[0], new, pair.spacing,
                    f"synthetic/{args.render}",
                    {"index": n, "seed": args.seed, "n_new": len(new_ids),
@@ -174,7 +177,12 @@ def main() -> None:
     ap.add_argument("--batch", type=int, default=4, help="diffusion patches at once (1 on a Mac)")
     ap.add_argument("--n-new", type=int, nargs=2, default=(1, 7))
     ap.add_argument("--bank-size", type=int, default=2000)
+    ap.add_argument("--bank-cache", type=Path, default=None,
+                    help="cache of the lesion donors (train split); default --cache")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--only", type=Path, default=None,
+                    help="file with one pair name per line: make cases only for these pairs "
+                         "(each keeps its index in the full split, so its draws do not change)")
     ap.add_argument("--raw", type=Path, default=Path("data/raw/msseg2_longitudinal"))
     ap.add_argument("--masks", type=Path, default=Path("data/interim/msseg2_hdbet"))
     ap.add_argument("--voxel", type=float, default=1.0)

@@ -32,6 +32,7 @@ from synthsel.segmentation.newlesion import (
     NewLesionPatches,
     build_unet,
     list_cases,
+    load_case,
     subset_by_patient,
 )
 
@@ -54,6 +55,8 @@ def main() -> None:
     ap.add_argument("--train", type=Path, nargs="+", required=True, help="case folders")
     ap.add_argument("--fraction", type=float, default=1.0, help="share of --train patients")
     ap.add_argument("--add", type=Path, nargs="*", default=[], help="case folders, used whole")
+    ap.add_argument("--subset-seed", type=int, default=None,
+                    help="seed of the --fraction subset (default: train.seed)")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--set", nargs="*", default=[])
     args = ap.parse_args()
@@ -61,12 +64,15 @@ def main() -> None:
     d, m, t = cfg["data"], cfg["model"], cfg["train"]
 
     cases = [c for root in args.train for c in list_cases(root)]
-    cases = subset_by_patient(cases, args.fraction, seed=t["seed"])
+    subset_seed = t["seed"] if args.subset_seed is None else args.subset_seed
+    cases = subset_by_patient(cases, args.fraction, seed=subset_seed)
     cases += [c for root in args.add for c in list_cases(root)]
     val_cases = list_cases(d["val"])
     args.out.mkdir(parents=True, exist_ok=True)
+    m["in_channels"] = int(load_case(cases[0]).image.shape[0])  # 2 new lesions, 1 cross-sect.
     cfg["arm"] = {"train": [str(p) for p in args.train], "fraction": args.fraction,
-                  "add": [str(p) for p in args.add], "n_cases": len(cases)}
+                  "subset_seed": subset_seed, "add": [str(p) for p in args.add],
+                  "n_cases": len(cases)}
     (args.out / "config.yaml").write_text(yaml.safe_dump(cfg))
     (args.out / "cases.json").write_text(json.dumps([str(c) for c in cases], indent=0))
     print(f"{len(cases)} training cases, {len(val_cases)} validation cases", flush=True)
@@ -75,7 +81,7 @@ def main() -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda":
         torch.backends.cudnn.benchmark = True
-    model = build_unet(tuple(m["features"])).to(device)
+    model = build_unet(tuple(m["features"]), m["in_channels"]).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"])
     loss_fn = DiceCELoss(sigmoid=True, batch=True)
     print(f"parameters: {sum(p.numel() for p in model.parameters()) / 1e6:.1f} M", flush=True)

@@ -11,6 +11,10 @@
 #   mslesseg   inpainting accuracy, MSLesSeg test patients (site seen only by the multisite arm)
 #   openms     inpainting accuracy, Open MS cross-sectional (site seen by no model)
 #   realchg    paired realism, Open MS longitudinal (where growth rims were too dark)
+#   random     ImaginEM test, `random` regions across lesion borders (summary split by layout:
+#              L empty = tissue against a lesion, partial, full)
+#   thick      ImaginEM test, shells 2.5-5 mm deep on lesions of >= 600 voxels (growth thicker
+#              than the 0.8-2.5 mm of the rim training regions)
 #   CKPT=$RUNS/inpaint3d_ft_control/last.pt TAG=ft_control sbatch slurm/13_eval_multisite.sbatch
 #   CKPT=$RUNS/inpaint3d/step_120000.pt TAG=final120k PARTS="mslesseg openms" sbatch ...
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
@@ -31,6 +35,12 @@ for part in $PARTS; do
     openms) uv run --extra dl python -I scripts/evaluate_inpainting.py \
         --cache "$LUSTRE/openms_cross_cache" --split test --checkpoint "$CKPT" --n "$N_EXT" \
         --out "$RESULTS/inpainting_${TAG}_openms" ;;
+    random) uv run --extra dl python -I scripts/evaluate_inpainting.py --cache "$CACHE" \
+        --checkpoint "$CKPT" --n 300 --kinds random --fill-n 0 \
+        --out "$RESULTS/inpainting_${TAG}_random" ;;
+    thick) uv run --extra dl python -I scripts/evaluate_inpainting.py --cache "$CACHE" \
+        --checkpoint "$CKPT" --n 300 --kinds rim --rim-depth 2.5 5 --min-lesion-voxels 600 \
+        --fill-n 0 --out "$RESULTS/inpainting_${TAG}_thick" ;;
     realchg) uv run --extra dl python -I scripts/evaluate_real_change.py openms \
         --raw "$REPO/data/raw/openms_longitudinal" --checkpoint "$CKPT" \
         --out "$RESULTS/real_change_${TAG}/openms" ;;

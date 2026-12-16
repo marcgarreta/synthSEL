@@ -15,6 +15,14 @@ three operations the simulator needs, all with a real image as the target:
   the corresponding relative position of this scan's brain, on tissue with no lesion. L = empty
   and the target is the scan's own (healthy) tissue, so lesion filling is trained on the shapes
   and locations of real lesions (periventricular, confluent, elongated) instead of on blobs.
+- ``random`` (optional): a random blob centred near the border of a real lesion (inside or
+  outside it), with no rule on how it overlaps the lesion. L = the lesion voxels that fall in
+  it. It gives the layouts the other kinds never make: part of a lesion with the rest visible
+  (thick or eccentric growth), and normal tissue painted right against a visible lesion
+  (shrinkage, filling with a tight mask), all with the real image as the target.
+
+In the thesis the ``rim`` kind is called *shell* (it is purely geometric, not a paramagnetic
+rim); the code keeps the name ``rim``.
 
 Both time points of a pair are used as independent images (lesions at baseline = label 1, at
 follow-up = any label), which doubles the data. Scans without lesions (healthy subjects) only
@@ -29,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from scipy.ndimage import binary_dilation, zoom
+from scipy.ndimage import binary_dilation, binary_erosion, zoom
 from torch.utils.data import Dataset
 
 from synthsel.data.imaginem import CHANNELS, Pair, load_cached
@@ -37,7 +45,15 @@ from synthsel.dynamics.evolution import components, random_blob, shrink
 from synthsel.synthesis.copy_paste import STRUCT_26
 
 KIND_P = {"lesion": 0.4, "rim": 0.35, "healthy": 0.25}
-LESION_KINDS = ("lesion", "rim")  # need a lesion in the scan itself
+LESION_KINDS = ("lesion", "rim", "random")  # need a lesion in the scan itself
+# rim: shell depth (mm, uniform) and probability of a one-voxel healthy margin outside it
+RIM = {"depth": [0.8, 2.5], "margin_p": 0.5}
+# random: blob volume as a fraction of the lesion's (log-uniform), kept within `volume` mm^3,
+# so the blob cuts the lesion instead of swallowing it (most lesions are small); how far
+# (voxels) from the lesion border the blob centre may fall; and the probability that it falls
+# inside the lesion rather than outside (border voxels outside a small lesion far outnumber
+# those inside, so the side is drawn first)
+RANDOM = {"rel_volume": [0.1, 2.0], "volume": [4.0, 1500.0], "reach": 3, "inside_p": 0.5}
 TIMEPOINTS = {"baseline": (0, 1), "followup": (2, 3)}  # channels in the cached image
 # transplant: fill margin (voxels, inclusive range), placement jitter (voxels, sd), donor window
 # (voxels; larger lesions are skipped), and the CSF test: at most `max_csf` of the region may
@@ -134,8 +150,11 @@ class InpaintPatches(Dataset):
     def __init__(self, cache: str, pairs: list[str], size: int = 96,
                  samples_per_epoch: int = 10_000, kind_p: dict[str, float] | None = None,
                  min_lesion_voxels: int = 8, seed: int = 0, augment: bool = False,
-                 source_p: dict[str, float] | None = None, transplant: dict | None = None):
+                 source_p: dict[str, float] | None = None, transplant: dict | None = None,
+                 rim: dict | None = None, random_region: dict | None = None):
         self.cache, self.pairs, self.size = cache, list(pairs), size
+        self.rim = {**RIM, **(rim or {})}
+        self.rnd = {**RANDOM, **(random_region or {})}
         self.augment = augment  # scanner_augment on every patch (training only)
         self.n = samples_per_epoch
         kp = kind_p or KIND_P
@@ -240,13 +259,15 @@ class InpaintPatches(Dataset):
             if kind == "lesion":
                 margin = int(rng.integers(1, 4))
                 region = binary_dilation(lesion, STRUCT_26, iterations=margin)
+            elif kind == "random":
+                region = self._random_region(lesion, brain, pair.spacing, rng)
             else:  # rim: outer shell of the lesion plus a small margin
-                depth = float(rng.uniform(0.8, 2.5))
+                depth = float(rng.uniform(*self.rim["depth"]))
                 core = shrink(lesion, depth, pair.spacing)
                 if not core.any() or core.sum() == lesion.sum():
                     return None
                 region = lesion & ~core
-                if rng.uniform() < 0.5:
+                if rng.uniform() < self.rim["margin_p"]:
                     region = binary_dilation(region, STRUCT_26) & ~core
         if region is None:
             return None
@@ -355,6 +376,36 @@ class InpaintPatches(Dataset):
                 continue
             return wlo, region
         return None
+
+    # --- random ---------------------------------------------------------------------------
+    def _random_region(self, lesion: np.ndarray, brain: np.ndarray, spacing: tuple[float, ...],
+                       rng: np.random.Generator) -> np.ndarray | None:
+        """A smooth blob of `rel_volume` times the lesion volume (log-uniform, clipped to
+        `volume` mm^3) centred on a brain voxel at most `reach` voxels from the border of
+        `lesion`, inside it with probability `inside_p` and outside it otherwise; cut at the
+        patch edge."""
+        reach = int(self.rnd["reach"])
+        outer = binary_dilation(lesion, STRUCT_26, iterations=reach)
+        inner = binary_erosion(lesion, STRUCT_26, iterations=reach)
+        side = lesion if rng.uniform() < self.rnd["inside_p"] else ~lesion
+        band = np.argwhere(outer & ~inner & brain & side)
+        if len(band) == 0:
+            return None
+        c = band[rng.integers(len(band))]
+        lesion_mm3 = float(lesion.sum()) * float(np.prod(spacing))
+        rel = np.exp(rng.uniform(*np.log(self.rnd["rel_volume"])))
+        vol = float(np.clip(rel * lesion_mm3, *self.rnd["volume"]))
+        blob = random_blob(vol, spacing, rng)
+        lo = c - np.asarray(blob.shape) // 2
+        dst_lo = np.maximum(lo, 0)
+        dst_hi = np.minimum(lo + np.asarray(blob.shape), lesion.shape)
+        if np.any(dst_hi <= dst_lo):
+            return None
+        region = np.zeros(lesion.shape, bool)
+        region[tuple(slice(int(a), int(b)) for a, b in zip(dst_lo, dst_hi, strict=True))] = blob[
+            tuple(slice(int(a - b), int(c_ - b)) for a, c_, b in zip(dst_lo, dst_hi, lo,
+                                                                     strict=True))]
+        return region
 
     def _healthy_centre(self, pair: Pair, rng: np.random.Generator) -> np.ndarray | None:
         """A random brain voxel (sampled from a coarse grid to stay cheap)."""

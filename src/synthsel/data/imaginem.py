@@ -151,9 +151,54 @@ def lesion_index(mask: np.ndarray) -> list[list[int]]:
     return rows
 
 
-def cache_pair(root: str | Path, pair: str, cache: str | Path) -> Path:
-    """Z-score, crop to the brain and write one pair to `cache/<pair>/`. Returns the folder."""
+def resample_pair(vols: dict[str, np.ndarray], affine: np.ndarray, spacing: tuple[float, ...],
+                  voxel: float) -> tuple[dict[str, np.ndarray], np.ndarray, tuple[float, ...]]:
+    """Resample the five volumes of a pair to isotropic `voxel` mm.
+
+    1 mm is the grid on which MSLesSeg and ISBI 2015 are delivered; the other sets are resampled to it.
+
+    Images: cubic spline; labels: nearest neighbour; the brain (union of the non-zero voxels of
+    the four skull-stripped images) is resampled linearly and thresholded at 0.5, and the images
+    are set to 0 outside it, so interpolation does not leak signal into the background. Voxel
+    edges are aligned (`grid_mode`), so the field of view is kept; the returned spacing is the
+    exact one (the shape is rounded, so it can differ from `voxel` by < 0.5 %), and the affine is
+    scaled and shifted to the new voxel centres.
+    """
+    from scipy.ndimage import zoom
+
+    shape = np.asarray(vols["seg"].shape, float)
+    new_shape = np.maximum(np.rint(shape * np.asarray(spacing) / voxel), 1)
+    factor = new_shape / shape
+    kw = {"zoom": factor, "grid_mode": True, "mode": "grid-constant"}
+    brain = np.zeros(vols["seg"].shape, bool)
+    for key in CHANNELS:
+        brain |= vols[key] != 0
+    brain_r = zoom(brain.astype(np.float32), order=1, **kw) > 0.5
+    out = {}
+    for key in CHANNELS:
+        v = zoom(vols[key], order=3, **kw)
+        v[~brain_r] = 0.0
+        out[key] = v.astype(np.float32)
+    out["seg"] = zoom(vols["seg"], order=0, **kw).astype(np.float32)
+    new_spacing = tuple(float(s / f) for s, f in zip(spacing, factor, strict=True))
+    a = np.asarray(affine, float).copy()
+    scale = 1.0 / factor
+    origin = (scale - 1.0) / 2.0  # centre of new voxel 0, in old voxel coordinates
+    a[:3, 3] = a[:3, :3] @ origin + a[:3, 3]
+    a[:3, :3] = a[:3, :3] * scale
+    return out, a, new_spacing
+
+
+def cache_pair(root: str | Path, pair: str, cache: str | Path,
+               voxel: float | None = None) -> Path:
+    """Z-score, crop to the brain and write one pair to `cache/<pair>/`. Returns the folder.
+
+    `voxel`: resample to isotropic voxels of this size (mm) first; None keeps the native grid.
+    """
     vols, affine, spacing = load_raw_pair(root, pair)
+    native_spacing = spacing
+    if voxel is not None:
+        vols, affine, spacing = resample_pair(vols, affine, spacing, voxel)
     # Brain = union of non-zero voxels of all four images (skull-stripped as delivered).
     brain = np.zeros(vols["seg"].shape, bool)
     for key in CHANNELS:
@@ -173,6 +218,7 @@ def cache_pair(root: str | Path, pair: str, cache: str | Path) -> Path:
     np.save(out / "seg.npy", seg)
     meta = {"pair": pair, "spacing": spacing, "offset": [s.start for s in box],
             "shape": list(vols["seg"].shape), "affine": np.asarray(affine).tolist(),
+            "native_spacing": native_spacing, "resampled_to": voxel,
             "zscore": stats, "labels": sorted(int(v) for v in np.unique(seg)),
             "lesions": {tp: lesion_index(seg == 1 if tp == "baseline" else seg > 0)
                         for tp in ("baseline", "followup")}}

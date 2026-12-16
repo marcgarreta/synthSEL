@@ -41,9 +41,13 @@ class InpaintDiffusion(nn.Module):
     """Wraps a denoiser `net(x, t)` whose input is [x_t, conditioning] (channels)."""
 
     def __init__(self, net: nn.Module, contrasts: int, timesteps: int = 1000,
-                 outside_weight: float = 0.1, p_drop: float = 0.3, min_snr: float | None = None):
+                 outside_weight: float = 0.1, p_drop: float = 0.3, min_snr: float | None = None,
+                 n_prior: int = 0):
         super().__init__()
         self.net, self.C, self.T = net, contrasts, timesteps
+        # extra conditioning channels appended last, e.g. the previous visit's image and lesion
+        # mask (temporal conditioning); 0 = the original model
+        self.n_prior = n_prior
         self.outside_weight, self.p_drop = outside_weight, p_drop
         self.min_snr = min_snr  # gamma of Min-SNR weighting (Hang et al., 2023); None = off
         self.scheduler = DDPMScheduler(num_train_timesteps=timesteps, **SCHEDULE)
@@ -59,14 +63,21 @@ class InpaintDiffusion(nn.Module):
 
     # --- conditioning -------------------------------------------------------------------
     def condition(self, image: torch.Tensor, region: torch.Tensor, lesion: torch.Tensor,
-                  available: torch.Tensor) -> torch.Tensor:
-        """[image with R blanked and missing contrasts zeroed, R, L, availability maps].
+                  available: torch.Tensor, prior: torch.Tensor | None = None) -> torch.Tensor:
+        """[image with R blanked and missing contrasts zeroed, R, L, availability maps
+        (, prior channels)].
 
-        R and L are (B, 1, ...) in {0, 1}; `available` is (B, C) in {0, 1}.
+        R and L are (B, 1, ...) in {0, 1}; `available` is (B, C) in {0, 1}; `prior` is
+        (B, n_prior, ...), zeros if not given (also the "no previous visit" input).
         """
         av = available[:, :, None, None, None].to(image.dtype)
         maps = av.expand(-1, -1, *image.shape[2:])
-        return torch.cat([image * (1 - region) * av, region, lesion, maps], dim=1)
+        parts = [image * (1 - region) * av, region, lesion, maps]
+        if self.n_prior:
+            if prior is None:
+                prior = image.new_zeros((image.shape[0], self.n_prior, *image.shape[2:]))
+            parts.append(prior.to(image.dtype))
+        return torch.cat(parts, dim=1)
 
     def random_available(self, b: int, device: torch.device,
                          present: torch.Tensor | None = None) -> torch.Tensor:
@@ -91,7 +102,8 @@ class InpaintDiffusion(nn.Module):
     def loss(self, x0: torch.Tensor, region: torch.Tensor, lesion: torch.Tensor,
              loss_mask: torch.Tensor | None = None,
              available: torch.Tensor | None = None,
-             present: torch.Tensor | None = None) -> torch.Tensor:
+             present: torch.Tensor | None = None,
+             prior: torch.Tensor | None = None) -> torch.Tensor:
         """v-prediction MSE, weighted 1 inside R and `outside_weight` elsewhere, on the
         available contrasts only. `loss_mask` (B, 1, ...) excludes voxels (e.g. background).
         `present` (B, C): contrasts the scans have (default: all); missing ones get no input
@@ -105,7 +117,8 @@ class InpaintDiffusion(nn.Module):
         noise = torch.randn_like(x0)
         xt = self.scheduler.add_noise(x0, noise, t)
         v = self.scheduler.get_velocity(x0, noise, t)
-        pred = self.net(torch.cat([xt, self.condition(x0, region, lesion, available)], 1), t)
+        pred = self.net(torch.cat([xt, self.condition(x0, region, lesion, available, prior)], 1),
+                        t)
         w = region + self.outside_weight * (1 - region)
         if loss_mask is not None:
             w = w * loss_mask
@@ -120,7 +133,8 @@ class InpaintDiffusion(nn.Module):
     def sample(self, image: torch.Tensor, region: torch.Tensor, lesion: torch.Tensor,
                available: torch.Tensor | None = None, steps: int = 100, eta: float = 0.0,
                compose_every_step: bool = True, resample: int = 1,
-               generator: torch.Generator | None = None) -> torch.Tensor:
+               generator: torch.Generator | None = None,
+               prior: torch.Tensor | None = None) -> torch.Tensor:
         """Inpaint R in `image` (B, C, ...). Voxels outside R are returned unchanged.
 
         `available` (B, C) marks the contrasts given as input (default: all). Missing contrasts
@@ -137,7 +151,7 @@ class InpaintDiffusion(nn.Module):
         sched = DDIMScheduler(num_train_timesteps=self.T, **SCHEDULE)
         sched.set_timesteps(steps, device=image.device)
         acp = sched.alphas_cumprod.to(image.device)
-        cond = self.condition(image, region, lesion, available)
+        cond = self.condition(image, region, lesion, available, prior)
         x = torch.randn(image.shape, device=image.device, generator=generator)
         ts = list(sched.timesteps)
         for i, t in enumerate(ts):
@@ -161,14 +175,16 @@ def build_model(contrasts: int = 2, channels: tuple[int, ...] = (64, 128, 256, 2
                 attention: tuple[bool, ...] = (False, False, False, True),
                 num_res_blocks: int = 2, timesteps: int = 1000, p_drop: float = 0.3,
                 norm_groups: int = 32, head_channels: int = 32,
-                min_snr: float | None = None) -> InpaintDiffusion:
+                min_snr: float | None = None, prior_channels: int = 0) -> InpaintDiffusion:
     """MONAI 3D diffusion U-Net; input = noisy image + conditioning, output = v."""
     net = DiffusionModelUNet(
-        spatial_dims=3, in_channels=contrasts + n_cond(contrasts), out_channels=contrasts,
+        spatial_dims=3, in_channels=contrasts + n_cond(contrasts) + prior_channels,
+        out_channels=contrasts,
         channels=tuple(channels), attention_levels=tuple(attention),
         num_res_blocks=num_res_blocks, norm_num_groups=norm_groups,
         num_head_channels=head_channels, use_flash_attention=torch.cuda.is_available())
-    return InpaintDiffusion(net, contrasts, timesteps, p_drop=p_drop, min_snr=min_snr)
+    return InpaintDiffusion(net, contrasts, timesteps, p_drop=p_drop, min_snr=min_snr,
+                            n_prior=prior_channels)
 
 
 def build_from_config(m: dict) -> InpaintDiffusion:
@@ -178,7 +194,19 @@ def build_from_config(m: dict) -> InpaintDiffusion:
                        timesteps=m["timesteps"], p_drop=m.get("p_drop", 0.3),
                        norm_groups=m.get("norm_groups", 32),
                        head_channels=m.get("head_channels", 32),
-                       min_snr=m.get("min_snr"))
+                       min_snr=m.get("min_snr"), prior_channels=m.get("prior_channels", 0))
+
+
+def expand_input_channels(state: dict, n_new: int, key: str = "net.conv_in.conv.weight"
+                          ) -> dict:
+    """Copy of a state dict whose first convolution takes `n_new` more input channels, with
+    zero weights for them: the expanded network computes exactly what the original did until
+    training moves those weights (used to add temporal conditioning to a trained model)."""
+    out = dict(state)
+    w = state[key]
+    extra = torch.zeros((w.shape[0], n_new, *w.shape[2:]), dtype=w.dtype, device=w.device)
+    out[key] = torch.cat([w, extra], dim=1)
+    return out
 
 
 def ema_update(ema: nn.Module, model: nn.Module, decay: float) -> None:

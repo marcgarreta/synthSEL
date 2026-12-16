@@ -14,6 +14,10 @@ Cases share one on-disk format, whatever their source (`write_case`, `load_case`
     <root>/<case>/image.npy   float16 (2, X, Y, Z): FLAIR t0, FLAIR t1 (0 outside the brain)
     <root>/<case>/label.npy   uint8 (X, Y, Z): 1 = new lesion
     <root>/<case>/meta.json   source, spacing, centres of the new lesions (patch sampling)
+
+The cross-sectional test (docs/design_cross_sectional.md) reuses the same model, training and
+metrics on one scan: `write_scan_case` stores image (1, X, Y, Z) = FLAIR, label = all lesions,
+and their centres under `lesion_centres`.
 """
 
 from __future__ import annotations
@@ -68,6 +72,22 @@ def write_case(root: str | Path, name: str, flair_t0: np.ndarray, flair_t1: np.n
     np.save(out / "label.npy", (label > 0).astype(np.uint8))
     meta = {"case": name, "source": source, "spacing": [float(s) for s in spacing],
             "shape": list(label.shape), "new_lesions": lesion_centres(label > 0), **(extra or {})}
+    (out / "meta.json").write_text(json.dumps(meta, indent=1))
+    return out
+
+
+def write_scan_case(root: str | Path, name: str, flair: np.ndarray, label: np.ndarray,
+                    spacing: tuple[float, ...], source: str, extra: dict | None = None) -> Path:
+    """Write one cross-sectional case: image (1, X, Y, Z) FLAIR, label = all lesions."""
+    if flair.shape != label.shape:
+        raise ValueError("FLAIR and label must share one grid")
+    out = Path(root) / name
+    out.mkdir(parents=True, exist_ok=True)
+    np.save(out / "image.npy", flair[None].astype(np.float16))
+    np.save(out / "label.npy", (label > 0).astype(np.uint8))
+    meta = {"case": name, "source": source, "spacing": [float(s) for s in spacing],
+            "shape": list(label.shape), "lesion_centres": lesion_centres(label > 0),
+            **(extra or {})}
     (out / "meta.json").write_text(json.dumps(meta, indent=1))
     return out
 
@@ -141,7 +161,7 @@ def rescan_augment(image: np.ndarray, label: np.ndarray, rng: np.random.Generato
         b = rng.uniform(-offset, offset)
         noise = rng.normal(0.0, rng.uniform(0.0, max_noise), x.shape)
         image[c] = np.where(brain[c], x * a + b + noise, 0.0)
-    if max_shift > 0:
+    if max_shift > 0 and image.shape[0] > 1:  # misregistration only between time points
         d = rng.uniform(-max_shift, max_shift, 3)
         image[1] = nd_shift(image[1], d, order=1, mode="constant", cval=0.0)
         label = nd_shift(label.astype(np.float32), d, order=1, mode="constant") > 0.5
@@ -179,7 +199,7 @@ class NewLesionPatches(Dataset):
     def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
         rng = np.random.default_rng((self.seed, idx, int(torch.randint(1 << 30, ()))))
         case = self.case(self.cases[rng.integers(len(self.cases))])
-        centres = case.meta["new_lesions"]
+        centres = case.meta.get("lesion_centres", case.meta.get("new_lesions", []))
         if centres and rng.uniform() < self.p_pos:
             centre = np.asarray(centres[rng.integers(len(centres))])
             centre = centre + rng.integers(-self.size // 4, self.size // 4 + 1, 3)
@@ -203,11 +223,14 @@ class NewLesionPatches(Dataset):
 # --- model and inference ----------------------------------------------------------------------
 
 
-def build_unet(features: tuple[int, ...] = (32, 32, 64, 128, 256, 32)) -> torch.nn.Module:
-    """MONAI BasicUNet, 2 input channels (FLAIR t0, t1), 1 output logit (new lesion)."""
+def build_unet(features: tuple[int, ...] = (32, 32, 64, 128, 256, 32), in_channels: int = 2
+               ) -> torch.nn.Module:
+    """MONAI BasicUNet, 1 output logit. 2 input channels (FLAIR t0, t1) for new lesions,
+    1 (FLAIR) for the cross-sectional test."""
     from monai.networks.nets import BasicUNet
 
-    return BasicUNet(spatial_dims=3, in_channels=2, out_channels=1, features=tuple(features))
+    return BasicUNet(spatial_dims=3, in_channels=in_channels, out_channels=1,
+                     features=tuple(features))
 
 
 @torch.no_grad()
@@ -241,42 +264,76 @@ def postprocess(prob: np.ndarray, threshold: float = 0.5, min_voxels: int = 3) -
 # --- metrics -----------------------------------------------------------------------------
 
 
-def lesion_metrics(pred: np.ndarray, gt: np.ndarray) -> dict[str, float]:
-    """Voxel Dice and lesion-wise detection, as in the MSSEG-2 challenge.
+def _ratio(num: float, den: float) -> float:
+    return num / den if den else float("nan")
 
-    A ground-truth lesion is detected if any predicted voxel touches it; a predicted lesion is
-    a false positive if it touches no ground-truth lesion. Lesions are 26-connected.
-    Dice, sensitivity, precision and F1 are NaN when undefined (nothing to find / nothing found);
-    the counts are always given so results can be pooled over cases.
+
+def _detected(lab: np.ndarray, n: int, other: np.ndarray, min_overlap: float) -> int:
+    """Components of `lab` whose overlap with `other` exceeds `min_overlap` of their size.
+
+    min_overlap = 0 means any touching voxel counts.
+    """
+    if n == 0:
+        return 0
+    size = np.bincount(lab.ravel(), minlength=n + 1)[1:]
+    hit = np.bincount(lab[other], minlength=n + 1)[1:]
+    return int(((hit > 0) & (hit > min_overlap * size)).sum())
+
+
+def lesion_metrics(pred: np.ndarray, gt: np.ndarray,
+                   spacing: tuple[float, ...] = (1.0, 1.0, 1.0),
+                   min_overlap: float = 0.0) -> dict[str, float]:
+    """Voxel overlap, volume and lesion-wise detection, as in the MSSEG-2 / ISBI-2015 challenges.
+
+    A ground-truth lesion is detected if the prediction covers more than `min_overlap` of its
+    voxels (0 = any touching voxel); a predicted lesion is a true positive under the same rule
+    against the ground truth, otherwise a false positive. Lesions are 26-connected.
+
+    Voxel level: Dice, PPV (precision) and TPR (sensitivity); volume difference is
+    |V_pred - V_gt| / V_gt (ISBI 2015); volumes are in mm^3 using `spacing`. Lesion level:
+    sensitivity (LTPR), precision (1 - LFPR) and F1. Ratios are NaN when undefined (nothing to
+    find / nothing found); the counts are always given so results can be pooled over cases.
     """
     pred, gt = pred.astype(bool), gt.astype(bool)
     inter = int((pred & gt).sum())
-    total = int(pred.sum() + gt.sum())
+    n_p, n_g = int(pred.sum()), int(gt.sum())
+    voxel_mm3 = float(np.prod(spacing))
     glab, n_gt = cc_label(gt, structure=STRUCT_26)
     plab, n_pred = cc_label(pred, structure=STRUCT_26)
-    tp_gt = len(np.setdiff1d(np.unique(glab[pred]), [0]))  # gt lesions touched by prediction
-    tp_pred = len(np.setdiff1d(np.unique(plab[gt]), [0]))  # predicted lesions touching gt
+    tp_gt = _detected(glab, n_gt, pred, min_overlap)
+    tp_pred = _detected(plab, n_pred, gt, min_overlap)
     fp = n_pred - tp_pred
-    sens = tp_gt / n_gt if n_gt else float("nan")
-    prec = tp_pred / n_pred if n_pred else float("nan")
+    sens = _ratio(tp_gt, n_gt)
+    prec = _ratio(tp_pred, n_pred)
     if n_gt and n_pred and (sens + prec) > 0:
         f1 = 2 * sens * prec / (sens + prec)
     elif n_gt or n_pred:
         f1 = 0.0
     else:
         f1 = float("nan")
-    return {"dice": 2 * inter / total if total else float("nan"),
+    return {"dice": _ratio(2 * inter, n_p + n_g),
+            "voxel_ppv": _ratio(inter, n_p), "voxel_tpr": _ratio(inter, n_g),
+            "volume_difference": _ratio(abs(n_p - n_g), n_g),
             "lesion_sensitivity": sens, "lesion_precision": prec, "lesion_f1": f1,
             "n_gt": float(n_gt), "n_pred": float(n_pred), "tp_gt": float(tp_gt),
             "tp_pred": float(tp_pred), "fp": float(fp),
-            "gt_voxels": float(gt.sum()), "pred_voxels": float(pred.sum())}
+            "gt_voxels": float(n_g), "pred_voxels": float(n_p),
+            "gt_volume_mm3": n_g * voxel_mm3, "pred_volume_mm3": n_p * voxel_mm3}
+
+
+PER_CASE_KEYS = ("dice", "voxel_ppv", "voxel_tpr", "volume_difference", "lesion_sensitivity",
+                 "lesion_precision", "lesion_f1", "fp")
 
 
 def summarise(rows: list[dict[str, float]]) -> dict[str, float]:
-    """Mean and median of the per-case metrics, plus detection pooled over all cases."""
+    """Mean and median of the per-case metrics, plus detection pooled over all cases.
+
+    Cases without ground-truth lesions (no new lesion at follow-up) have no Dice or
+    sensitivity; their false positives are summarised separately (`fp_empty_*`), as in MSSEG-2.
+    """
     out: dict[str, float] = {"cases": float(len(rows))}
-    for k in ("dice", "lesion_sensitivity", "lesion_precision", "lesion_f1", "fp"):
-        v = np.array([r[k] for r in rows], float)
+    for k in PER_CASE_KEYS:
+        v = np.array([r.get(k, float("nan")) for r in rows], float)
         v = v[~np.isnan(v)]
         out[f"{k}_mean"] = float(v.mean()) if len(v) else float("nan")
         out[f"{k}_median"] = float(np.median(v)) if len(v) else float("nan")
@@ -288,6 +345,12 @@ def summarise(rows: list[dict[str, float]]) -> dict[str, float]:
         f1 = float("nan")
     else:
         f1 = 2 * sens * prec / (sens + prec) if (sens + prec) > 0 else 0.0
+    empty = [r for r in rows if r["n_gt"] == 0]
     out.update({"pooled_sensitivity": sens, "pooled_precision": prec, "pooled_f1": f1,
-                "pooled_n_gt": n_gt, "pooled_n_pred": n_pred})
+                "pooled_n_gt": n_gt, "pooled_n_pred": n_pred,
+                "fp_empty_cases": float(len(empty)),
+                "fp_empty_mean": float(np.mean([r["fp"] for r in empty])) if empty
+                else float("nan"),
+                "fp_empty_any": float(np.mean([r["fp"] > 0 for r in empty])) if empty
+                else float("nan")})
     return out

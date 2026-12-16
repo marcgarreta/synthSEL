@@ -2,9 +2,8 @@
 
 A baseline lesion map (26-connected components labelled 1..N) is evolved into one or more
 follow-up maps. Each lesion keeps its label through time, new lesions get new labels, and every
-change is recorded, so the change of each lesion is known exactly. This is the mask-level
-counterpart of the Fake Lesion Mask module of TimeLesSeg (Caselles-Ballester et al., 2026),
-run forward in time and with geometric control of growth:
+change is recorded, so the change of each lesion is known exactly. Evolution runs forward in
+time from a real baseline, with geometric control of growth:
 
 - **grow** (SEL-like): concentric growth of the whole border by `d` mm at every step, the
   defining pattern of slowly expanding lesions. Implemented with an exact Euclidean distance
@@ -51,9 +50,9 @@ KINDS = ("stable", "grow", "shrink", "new")
 class EvolutionConfig:
     """Probabilities and magnitudes of each change type.
 
-    Defaults loosely follow the "realistic" FLM setting of TimeLesSeg (stable lesions are the
-    majority, enlargement is the dominant change, shrinkage is rare, large lesions are kept
-    stable), but growth is expressed in mm per step so that SEL-like expansion is controlled.
+    Defaults: stable lesions are the majority, enlargement is the dominant change, shrinkage is
+    rare and very large (often confluent) lesions are kept stable. Growth is expressed in mm per
+    step (or % volume in ``pv`` mode) so that SEL-like expansion is controlled.
     """
 
     p_grow: float = 0.25

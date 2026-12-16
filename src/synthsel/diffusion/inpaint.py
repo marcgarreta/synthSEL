@@ -48,8 +48,11 @@ def _sub_mask(shape: tuple[int, ...], voxels: np.ndarray) -> np.ndarray:
 def inpaint_regions(model: InpaintDiffusion, image: np.ndarray, region: np.ndarray,
                     lesion: np.ndarray, size: int, steps: int = 100, eta: float = 0.0,
                     batch: int = 4, seed: int = 0, device: str = "cuda",
-                    available: tuple[bool, ...] | None = None) -> np.ndarray:
+                    available: tuple[bool, ...] | None = None,
+                    resample: int = 1) -> np.ndarray:
     """Inpaint every connected component of `region` (bool) in `image` (C, X, Y, Z).
+
+    `resample` > 1 repeats each denoising step with RePaint resampling (`InpaintDiffusion.sample`).
 
     `lesion` marks which voxels of the region must be lesion. `available` gives the input
     contrasts (default: all), e.g. (True, False) for FLAIR only. Components are processed in
@@ -83,7 +86,8 @@ def inpaint_regions(model: InpaintDiffusion, image: np.ndarray, region: np.ndarr
         lmask = torch.from_numpy(np.stack(les)).float().to(device)
         av = None if available is None else torch.tensor(
             [list(available)] * x.shape[0], dtype=torch.float32, device=device)
-        y = model.sample(x, r, lmask, av, steps=steps, eta=eta, generator=gen).cpu().numpy()
+        y = model.sample(x, r, lmask, av, steps=steps, eta=eta, generator=gen,
+                         resample=resample).cpu().numpy()
         for (cen, _), patch, reg in zip(chunk, y, regs, strict=True):
             _paste(out, patch, reg[0].astype(bool), cen, size)
     return out

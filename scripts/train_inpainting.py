@@ -53,7 +53,8 @@ def loader(cfg: dict, pairs: list[str], n: int, seed: int, augment: bool = False
     """Training patches; `train=False` (validation) keeps the original three kinds and every
     source equally likely, so the validation loss stays comparable between configs."""
     d, t = cfg["data"], cfg["train"]
-    extra = ({"source_p": d.get("source_p"), "transplant": d.get("transplant")} if train else {})
+    extra = ({"source_p": d.get("source_p"), "transplant": d.get("transplant"),
+              "rim": d.get("rim"), "random_region": d.get("random")} if train else {})
     ds = InpaintPatches(d["cache"], pairs, size=d["patch"], samples_per_epoch=n,
                         kind_p=d.get("kind_p") if train else None, seed=seed, augment=augment,
                         **extra)

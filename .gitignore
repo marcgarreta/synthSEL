@@ -1,4 +1,6 @@
-# Medical imaging data: never commit patient data
+# The repository is public: no patient data, no patient-derived outputs.
+
+# Medical images and local data
 data/**
 !data/README.md
 *.nii
@@ -6,12 +8,24 @@ data/**
 *.mgz
 *.dcm
 
-# Model weights / outputs
+# Experiment outputs (made from patient data)
+results/
+results_*/
+figures/
+runs/
+outputs/
+logs/
 *.pt
 *.pth
 *.ckpt
-runs/
-outputs/
+
+# Thesis and private notes
+thesis/
+TFM_*/
+docs/T2/
+docs/review_*
+docs/deep_research_*
+docs/supervisor_note_*
 
 # Python
 __pycache__/
@@ -29,16 +43,3 @@ htmlcov/
 .DS_Store
 .vscode/
 .idea/
-
-# LaTeX build files
-thesis/**/*.aux
-thesis/**/*.log
-thesis/**/*.out
-thesis/**/*.toc
-thesis/**/*.synctex.gz
-thesis/**/*.fdb_latexmk
-thesis/**/*.fls
-
-# SLURM logs and large evaluation arrays
-logs/
-results/**/*.npz

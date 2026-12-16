@@ -27,7 +27,7 @@ CKPT=$LUSTRE/synthsel_runs/inpaint3d/step_020000.pt sbatch slurm/04_simulate_eva
 # GROW_MM="0.1 0.3" (growth mm/step), RENDER="heuristic diffusion" (default), TAG=name
 ```
 
-NiftySeg is not installed on FT3, so the `published` renderer runs locally. The masks depend
+NiftySeg is built once on FT3 with `sbatch slurm/00b_build_niftyseg.sh` (installs to `~/opt/niftyseg`; needed by `slurm/18_fill_baselines.sbatch`). The `published` renderer of the follow-up evaluation still runs locally. The masks depend
 only on the pair, `--seed`, `--limit` and `--grow-mm` (not on the renderers), so use the same
 values as the FT3 job: `uv run python -I scripts/simulate_followup.py --pairs test --limit 30
 --render published --out data/synthetic/followup_<tag>`.
@@ -54,28 +54,6 @@ Monitor: `squeue -u $USER`, `tail -f logs/synthsel-train-*.out`,
 
 Interactive debugging: `salloc -p short --gres=gpu:a100:1 -c 32 --mem=120G -t 02:00:00` (FT3 requires 32 CPUs per GPU).
 
-## External check: TimeLesSeg on the synthetic follow-ups
-
-TimeLesSeg (Caselles-Ballester et al., 2026; code GPL-3.0, weights CC BY-SA 4.0 on Zenodo
-20310951) segments each time point with the previous prediction as prior. Its own environment,
-once, on the login node:
-
-```bash
-cd $LUSTRE/tools && git clone https://github.com/NeuroADaS-Lab/TimeLesSeg.git
-uv venv --python 3.12 tls-venv && VIRTUAL_ENV=$PWD/tls-venv uv pip install torch -e TimeLesSeg
-cd TimeLesSeg && ../tls-venv/bin/python -c "from timelesseg import trained_models as m; \
-  from timelesseg.download_weights import download_parameters as d; \
-  d(m.ZENODO_DOWNLOAD_URL, target_folder=m.MODELS_FOLDER)"
-```
-
-Then (FLAIR only by default; t0 cross-sectional, t1-t3 longitudinal; real test pairs as reference):
-
-```bash
-SIM_TAGS="final120k_pv final120k_grow05" sbatch slurm/08_timelesseg.sbatch
-```
-
-Results: `results/timelesseg_<tag>/` (per-lesion change against `changes.json`) and
-`results/timelesseg_real/`.
 
 ## Outputs
 

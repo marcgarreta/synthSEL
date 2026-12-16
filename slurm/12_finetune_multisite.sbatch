@@ -9,8 +9,14 @@
 # Multi-site experiment, step 2 (GPU): continue the 120k-step model for EXTRA more steps, on
 #   ARM=control   ImaginEM only (same data as before: isolates the effect of extra steps)
 #   ARM=multisite ImaginEM + MSLesSeg train (combined cache from 11_prepare_multisite)
+#   ARM=transplant ImaginEM only; part of the healthy regions (0.15 of 0.25) take the shape and
+#                 relative position of real lesions of other training scans (diffusion.patches
+#                 `transplant`), so lesion filling is trained on lesion-shaped regions
 #   ARM=augment   ImaginEM only, with simulated scanner variation (data.augment=true:
 #                 contrast, bias field, thick slices, blur, noise; diffusion.patches)
+#   ARM=random    ImaginEM only; a quarter of the regions are `random` blobs across lesion
+#                 borders (diffusion.patches), the other kinds keep their relative shares, so
+#                 shrinkage-like and thick-growth layouts are trained (compare with control)
 # Both start from the same checkpoint, optimiser state and learning-rate schedule (the run
 # resumes at step 120000 with train.steps = 120000 + EXTRA), so only the data differ.
 #   ARM=control sbatch slurm/12_finetune_multisite.sbatch
@@ -18,13 +24,17 @@
 source "${SLURM_SUBMIT_DIR:-.}/slurm/env.sh"
 require_gpu
 set -eo pipefail
-ARM="${ARM:?set ARM=control, multisite or augment}"
+ARM="${ARM:?set ARM=control, multisite, transplant, augment or random}"
 EXTRA="${EXTRA:-40000}"
 START="${START:-$RUNS/inpaint3d/step_120000.pt}"
 case "$ARM" in
   control) DATA="$CACHE" ;;
-  multisite) DATA="$LUSTRE/combined_cache" ;;
+  multisite) DATA="${COMBINED:-$LUSTRE/combined_cache}" ;;
   augment) DATA="$CACHE"; AUG=true ;;
+  transplant) DATA="$CACHE"
+    KINDP="{lesion: 0.40, rim: 0.35, healthy: 0.10, transplant: 0.15}" ;;
+  random) DATA="$CACHE"
+    KINDP="{lesion: 0.30, rim: 0.2625, healthy: 0.1875, random: 0.25}" ;;
   *) echo "unknown ARM $ARM"; exit 1 ;;
 esac
 OUT="$RUNS/inpaint3d_ft_$ARM"
@@ -36,4 +46,4 @@ echo "arm $ARM | data $DATA | from $START | +$EXTRA steps | batch $BATCH x accum
 uv run --extra dl python -I scripts/train_inpainting.py --config configs/inpaint3d.yaml --set \
   data.cache="$DATA" data.splits="$DATA/splits.json" train.out="$OUT" \
   train.batch=$BATCH train.accum=$ACCUM train.steps=$((120000 + EXTRA)) train.workers=30 \
-  data.augment="${AUG:-false}"
+  data.augment="${AUG:-false}" ${KINDP:+"data.kind_p=$KINDP"}
